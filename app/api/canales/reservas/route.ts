@@ -12,6 +12,10 @@ import { limitar, obtenerIp } from '@/utils/rate-limit';
  *   por defecto `config_armador.minutos_tbc` o 4320 min = 72 h).
  * - `estado: "confirmada"` promueve el TBC a reserva confirmada (sin expiración).
  * - `estado: "cancelada"` libera las franjas bloqueadas.
+ * - 0053: si el TBC trae `clave_franja` e `importe > 0` se crea (o reutiliza) la
+ *   propuesta enlazada y la respuesta incluye `checkout_url`
+ *   (`<SITE_URL>/client/<propuestaId>`) para que el cliente pague en línea con
+ *   la moneda `moneda` (EUR/USD/GBP; Stripe cobra en minúsculas).
  * Un TBC vencido se libera solo (job pg_cron `liberar-tbc-externas-cada-minuto`).
  * Respuestas: 201 alta/confirmación/TBC, 200 cancelación, 400 datos inválidos
  * (fechas, clave_franja, expira_el en pasado), 409 franja ocupada por una

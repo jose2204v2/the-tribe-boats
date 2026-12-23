@@ -19,12 +19,35 @@ export const ZONA_HORARIA_PORTAL = 'Europe/Madrid';
 
 const normalizarEspacios = (texto: string) => texto.replace(/[\u00a0\u2007\u202f\u2060]/g, ' ');
 
+/** 0053: monedas soportadas por la propuesta (se guardan en mayúsculas). */
+export type MonedaPortal = 'EUR' | 'USD' | 'GBP';
+
 const formatoEuros = new Intl.NumberFormat('es-ES', {
   style: 'currency',
   currency: 'EUR',
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+
+const formatoDolares = new Intl.NumberFormat('es-ES', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const formatoLibras = new Intl.NumberFormat('es-ES', {
+  style: 'currency',
+  currency: 'GBP',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const FORMATOS_MONEDA: Record<MonedaPortal, Intl.NumberFormat> = {
+  EUR: formatoEuros,
+  USD: formatoDolares,
+  GBP: formatoLibras,
+};
 
 const formatoFecha = new Intl.DateTimeFormat('es-ES', {
   timeZone: ZONA_HORARIA_PORTAL,
@@ -52,9 +75,18 @@ function aFecha(valor: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/**
+ * 0053: importe con la moneda de la propuesta (EUR/USD/GBP), separadores es-ES
+ * estables entre servidor y navegador. Cualquier valor desconocido cae a EUR.
+ */
+export function formatearMoneda(importe: number, moneda: string | null | undefined): string {
+  const clave: MonedaPortal = moneda === 'USD' || moneda === 'GBP' ? moneda : 'EUR';
+  return normalizarEspacios(FORMATOS_MONEDA[clave].format(Number.isFinite(importe) ? importe : 0));
+}
+
 /** Importe en euros con separadores es-ES estables entre servidor y navegador. */
 export function formatearEuros(importe: number): string {
-  return normalizarEspacios(formatoEuros.format(Number.isFinite(importe) ? importe : 0));
+  return formatearMoneda(importe, 'EUR');
 }
 
 /** Fecha `YYYY-MM-DD` (o ISO completa) en formato `dd/mm/aaaa` de Madrid. */

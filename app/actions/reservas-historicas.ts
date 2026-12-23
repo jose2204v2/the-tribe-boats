@@ -114,6 +114,12 @@ const reservaManualSchema = z.object({
   clienteEmail: emailSchema.optional().default(''),
   clienteTelefono: z.string().trim().max(40).optional().default(''),
   notas: z.string().trim().max(500).optional().default(''),
+  /** 0053: nombre del capitán de la salida (texto libre, guardado en `reservas.capitan_nombre`). */
+  capitanNombre: z.string().trim().max(120).optional().default(''),
+  /** 0053: contrato ya firmado fuera de la plataforma (por defecto sí) ⇒ QR inmediato. */
+  contratoFirmadoExternamente: z.boolean().optional().default(true),
+  /** 0053: moneda del importe total (EUR/USD/GBP). */
+  moneda: z.enum(['EUR', 'USD', 'GBP']).optional().default('EUR'),
 });
 
 export type NuevaReservaManualInput = z.input<typeof reservaManualSchema>;
@@ -526,10 +532,15 @@ function franjaOcupada(fila: FilaDisponibilidad): boolean {
  * cliente existente o alta → sin choque con reservas vivas ni franjas tomadas
  * → bloqueo de la franja en `disponibilidad` → inserción de la reserva.
  * Si la reserva falla, se deshace el bloqueo de `disponibilidad`.
+ *
+ * 0053: guarda `moneda` y `capitan_nombre` en la reserva y, cuando la casilla
+ * «Contrato ya firmado externamente» está activa (por defecto), crea el snapshot
+ * de `reserva_contratos` con firma externa para que el QR de embarque esté
+ * disponible al instante. Si el contrato falla, se revierte toda el alta.
  */
 export async function crearReservaManual(
   input: NuevaReservaManualInput
-): Promise<ResultadoAccion<{ reservaId: string }>> {
+): Promise<ResultadoAccion<{ reservaId: string; contratoExterno: boolean }>> {
   const parsed = reservaManualSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: zodMessage(parsed.error) };
   const datos = parsed.data;
@@ -681,11 +692,14 @@ export async function crearReservaManual(
       notas_especiales: textoONull(datos.notas),
       es_historica: false,
       origen_registro: ORIGEN_MANUAL,
+      moneda: datos.moneda,
+      capitan_nombre: textoONull(datos.capitanNombre),
     })
     .select('id')
     .single();
 
-  if (reservaError || !reserva) {
+  /** Deshace el bloqueo de la franja si el alta no llega a completarse. */
+  const liberarBloqueo = async () => {
     if (filaFranja) {
       await admin
         .from('disponibilidad')
@@ -705,6 +719,10 @@ export async function crearReservaManual(
         .eq('clave_franja', datos.claveFranja)
         .eq('estado', 'reservado');
     }
+  };
+
+  if (reservaError || !reserva) {
+    await liberarBloqueo();
     return {
       ok: false,
       error: reservaError
@@ -713,8 +731,63 @@ export async function crearReservaManual(
     };
   }
 
+  // 8 · 0053: contrato ya firmado fuera de la plataforma ⇒ se crea el snapshot
+  // de `reserva_contratos` con el marcador de firma externa. El gate del QR
+  // (`existeContratoFirmado`) se abre al instante y el pase de embarque ya se
+  // puede mostrar. Si falla, se revierte el alta completa.
+  if (datos.contratoFirmadoExternamente) {
+    const contrato = await crearContratoExterno(admin, {
+      reservaId: reserva.id,
+      clienteId: clienteFinal,
+      capitanNombre: datos.capitanNombre,
+    });
+    if (!contrato.ok) {
+      await admin.from('reservas').delete().eq('id', reserva.id);
+      await liberarBloqueo();
+      return { ok: false, error: contrato.error };
+    }
+  }
+
   revalidatePath('/dashboard/reservations');
   revalidatePath('/dashboard/calendar');
 
-  return { ok: true, data: { reservaId: reserva.id } };
+  return { ok: true, data: { reservaId: reserva.id, contratoExterno: datos.contratoFirmadoExternamente } };
+}
+
+/**
+ * 0053: snapshot de contrato «firmado externamente» para el alta manual.
+ * Cumple los CHECK de `reserva_contratos` (`titular_nombre` ≥ 2,
+ * `titular_documento` ≥ 3, `capitan_nombre` ≥ 2, `texto_contrato` ≥ 20 y
+ * `firma_datos = 'firmado_externamente'`, permitido por la migración 0053).
+ */
+async function crearContratoExterno(
+  admin: ReturnType<typeof createAdminClient>,
+  datos: { reservaId: string; clienteId: string; capitanNombre: string }
+): Promise<ResultadoAccion<true>> {
+  const { data: cliente } = await admin
+    .from('clientes')
+    .select('nombre, apellidos')
+    .eq('id', datos.clienteId)
+    .maybeSingle();
+  const titular =
+    [cliente?.nombre, cliente?.apellidos].filter(Boolean).join(' ').trim() || 'Cliente';
+  const capitan = datos.capitanNombre.trim() || 'Capitán por asignar';
+
+  const { error } = await admin.from('reserva_contratos').insert({
+    reserva_id: datos.reservaId,
+    capitan_id: null,
+    capitan_nombre: capitan,
+    titular_nombre: titular.length >= 2 ? titular : 'Cliente',
+    titular_documento: 'Firmado externamente',
+    acompanantes: [],
+    texto_contrato:
+      'Contrato firmado externamente fuera de la plataforma (alta manual). El armador conserva el documento original.',
+    firma_datos: 'firmado_externamente',
+    firmado_externamente: true,
+  });
+
+  if (error) {
+    return { ok: false, error: `No se pudo registrar el contrato externo: ${error.message}` };
+  }
+  return { ok: true, data: true };
 }

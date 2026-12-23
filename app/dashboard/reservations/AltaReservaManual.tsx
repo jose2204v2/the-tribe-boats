@@ -22,11 +22,19 @@ import type { FranjaHoraria } from "@/utils/franjas";
 type BarcoOpcion = { id: string; nombre: string };
 type ClienteOpcion = { id: string; nombre: string; apellidos: string; email: string | null };
 type EstadoManual = "pendiente_pago" | "confirmada" | "pagada";
+/** 0053: monedas soportadas (se guardan en mayúsculas; Stripe las recibe en minúsculas). */
+type Moneda = "EUR" | "USD" | "GBP";
 
 const ESTADOS_MANUALES: { valor: EstadoManual; etiqueta: string }[] = [
   { valor: "confirmada", etiqueta: "Confirmada" },
   { valor: "pendiente_pago", etiqueta: "Pendiente de pago" },
   { valor: "pagada", etiqueta: "Pagada" },
+];
+
+const MONEDAS: { valor: Moneda; etiqueta: string }[] = [
+  { valor: "EUR", etiqueta: "EUR (€)" },
+  { valor: "USD", etiqueta: "USD ($)" },
+  { valor: "GBP", etiqueta: "GBP (£)" },
 ];
 
 const CLASE_INPUT =
@@ -60,8 +68,13 @@ export default function AltaReservaManual({
   const [clienteTelefono, setClienteTelefono] = useState("");
 
   const [total, setTotal] = useState("");
+  const [moneda, setMoneda] = useState<Moneda>("EUR");
   const [estado, setEstado] = useState<EstadoManual>("confirmada");
   const [notas, setNotas] = useState("");
+  const [capitanNombre, setCapitanNombre] = useState("");
+  // 0053: por defecto el contrato se da por firmado fuera de la plataforma y el
+  // QR de embarque queda disponible al instante.
+  const [contratoExterno, setContratoExterno] = useState(true);
 
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,8 +90,11 @@ export default function AltaReservaManual({
     setClienteEmail("");
     setClienteTelefono("");
     setTotal("");
+    setMoneda("EUR");
     setEstado("confirmada");
     setNotas("");
+    setCapitanNombre("");
+    setContratoExterno(true);
     setError(null);
   }, []);
 
@@ -168,6 +184,9 @@ export default function AltaReservaManual({
       clienteEmail: esNuevoCliente ? clienteEmail : "",
       clienteTelefono: esNuevoCliente ? clienteTelefono : "",
       notas,
+      capitanNombre,
+      contratoFirmadoExternamente: contratoExterno,
+      moneda,
     });
     setGuardando(false);
 
@@ -176,7 +195,11 @@ export default function AltaReservaManual({
       return;
     }
 
-    toast.success("Reserva creada: la franja queda bloqueada para esa fecha.");
+    toast.success(
+      respuesta.data.contratoExterno
+        ? "Reserva creada: la franja queda bloqueada y el QR de embarque ya está disponible."
+        : "Reserva creada: la franja queda bloqueada para esa fecha."
+    );
     reiniciar();
     await onCreada();
     onCerrar();
@@ -352,10 +375,10 @@ export default function AltaReservaManual({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
               <label htmlFor="manual-total" className={CLASE_LABEL}>
-                Total (€)
+                Total ({moneda})
               </label>
               <input
                 id="manual-total"
@@ -366,6 +389,23 @@ export default function AltaReservaManual({
                 onChange={(evento) => setTotal(evento.target.value)}
                 className={CLASE_INPUT}
               />
+            </div>
+            <div>
+              <label htmlFor="manual-moneda" className={CLASE_LABEL}>
+                Moneda
+              </label>
+              <select
+                id="manual-moneda"
+                value={moneda}
+                onChange={(evento) => setMoneda(evento.target.value as Moneda)}
+                className={CLASE_INPUT}
+              >
+                {MONEDAS.map((opcion) => (
+                  <option key={opcion.valor} value={opcion.valor}>
+                    {opcion.etiqueta}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label htmlFor="manual-estado" className={CLASE_LABEL}>
@@ -397,6 +437,37 @@ export default function AltaReservaManual({
                 className={CLASE_INPUT}
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="manual-capitan" className={CLASE_LABEL}>
+                Capitán de la salida
+              </label>
+              <input
+                id="manual-capitan"
+                type="text"
+                value={capitanNombre}
+                placeholder="Nombre del capitán (opcional)"
+                onChange={(evento) => setCapitanNombre(evento.target.value)}
+                className={CLASE_INPUT}
+              />
+            </div>
+            <label className="flex cursor-pointer items-start gap-2 self-end rounded-md border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={contratoExterno}
+                onChange={(evento) => setContratoExterno(evento.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 accent-lux-sea"
+              />
+              <span>
+                <span className="block font-semibold text-white">
+                  Contrato ya firmado externamente
+                </span>
+                Con la casilla marcada el QR de embarque queda disponible al instante; desmárcala si
+                el cliente debe firmar el contrato en su portal.
+              </span>
+            </label>
           </div>
 
           {error && (

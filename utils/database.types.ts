@@ -2181,6 +2181,8 @@ export type Database = {
           created_at: string | null
           terminos_aceptados_at: string | null
           version_terminos: string | null
+          moneda: string
+          reserva_externa_id: string | null
         }
         Insert: {
           id?: string
@@ -2197,6 +2199,8 @@ export type Database = {
           created_at?: string | null
           terminos_aceptados_at?: string | null
           version_terminos?: string | null
+          moneda?: string
+          reserva_externa_id?: string | null
         }
         Update: {
           id?: string
@@ -2213,6 +2217,8 @@ export type Database = {
           created_at?: string | null
           terminos_aceptados_at?: string | null
           version_terminos?: string | null
+          moneda?: string
+          reserva_externa_id?: string | null
         }
         Relationships: [
           {
@@ -2220,6 +2226,13 @@ export type Database = {
             columns: ["agencia_id"]
             isOneToOne: false
             referencedRelation: "empresas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "propuestas_reserva_externa_id_fkey"
+            columns: ["reserva_externa_id"]
+            isOneToOne: false
+            referencedRelation: "reservas_externas"
             referencedColumns: ["id"]
           },
           {
@@ -2391,6 +2404,8 @@ export type Database = {
           origen_registro: string
           archivo_origen_hash: string | null
           notas_migracion: string | null
+          moneda: string
+          capitan_nombre: string | null
         }
         Insert: {
           id?: string
@@ -2416,6 +2431,8 @@ export type Database = {
           origen_registro?: string
           archivo_origen_hash?: string | null
           notas_migracion?: string | null
+          moneda?: string
+          capitan_nombre?: string | null
         }
         Update: {
           id?: string
@@ -2441,6 +2458,8 @@ export type Database = {
           origen_registro?: string
           archivo_origen_hash?: string | null
           notas_migracion?: string | null
+          moneda?: string
+          capitan_nombre?: string | null
         }
         Relationships: [
           {
@@ -2533,6 +2552,7 @@ export type Database = {
           firmado_en: string
           creado_en: string
           actualizado_en: string
+          firmado_externamente: boolean
         }
         Insert: {
           id?: string
@@ -2547,6 +2567,7 @@ export type Database = {
           firmado_en?: string
           creado_en?: string
           actualizado_en?: string
+          firmado_externamente?: boolean
         }
         Update: {
           id?: string
@@ -2561,6 +2582,7 @@ export type Database = {
           firmado_en?: string
           creado_en?: string
           actualizado_en?: string
+          firmado_externamente?: boolean
         }
         Relationships: [
           {

@@ -16,7 +16,7 @@ import {
 import PagoUnico from './PagoUnico';
 import FirmaContrato from './FirmaContrato';
 import CarruselBarcoLujo from './CarruselBarcoLujo';
-import { formatearEuros, formatearFecha, formatearHora } from './formato';
+import { formatearFecha, formatearHora, formatearMoneda } from './formato';
 import type {
   PortalAsesor,
   PortalContrato,
@@ -88,6 +88,9 @@ export default function PortalCliente({
 }) {
   const router = useRouter();
   const [pagoAbierto, setPagoAbierto] = useState(false);
+
+  // 0053: todos los importes del portal se formatean con la moneda de la propuesta.
+  const formatearImporte = (importe: number) => formatearMoneda(importe, propuesta.moneda);
 
   // Ampliación Fase 9: diseño visual de la agencia creadora (paleta, estilo de
   // tarjeta, imagen de cabecera y mensaje editorial). Sin diseño aplicado se
@@ -280,7 +283,7 @@ export default function PortalCliente({
                 className="font-display text-3xl font-semibold tracking-tight text-lux-navy md:text-4xl"
                 style={{ color: aplicarDiseno ? colorPrimario : undefined }}
               >
-                {formatearEuros(pagoInicial)}
+                {formatearImporte(pagoInicial)}
               </p>
             </div>
           </div>
@@ -332,7 +335,7 @@ export default function PortalCliente({
                   <p className="text-xs text-slate-500">Pagado a {linea.destinatario}</p>
                 </div>
                 <p className="whitespace-nowrap font-semibold text-lux-navy">
-                  {formatearEuros(linea.importe)}
+                  {formatearImporte(linea.importe)}
                 </p>
               </div>
             ))}
@@ -361,11 +364,11 @@ export default function PortalCliente({
           <div className="mb-6 space-y-1 rounded-xl border border-slate-900/8 bg-lux-ivory p-4">
             <div className="flex justify-between text-sm text-slate-600">
               <span>Total hoy</span>
-              <span className="font-bold text-lux-ink">{formatearEuros(pagoInicial)}</span>
+              <span className="font-bold text-lux-ink">{formatearImporte(pagoInicial)}</span>
             </div>
             <div className="flex justify-between text-sm text-slate-500">
               <span>Saldo el día del charter (al armador)</span>
-              <span>{formatearEuros(saldoBarco)}</span>
+              <span>{formatearImporte(saldoBarco)}</span>
             </div>
           </div>
 
@@ -424,7 +427,7 @@ export default function PortalCliente({
                   <CheckCircle2 size={20} /> ¡Reserva confirmada!
                 </p>
                 <p className="mt-1 text-sm text-emerald-800/80">
-                  Hemos recibido el pago de {formatearEuros(pagoInicial)}. Nos vemos a bordo.
+                  Hemos recibido el pago de {formatearImporte(pagoInicial)}. Nos vemos a bordo.
                 </p>
               </div>
 
@@ -511,6 +514,7 @@ export default function PortalCliente({
               <PagoUnico
                 propuestaId={propuesta.id}
                 total={pagoInicial}
+                moneda={propuesta.moneda}
                 publishableKey={publishableKey}
                 onPagado={() => router.refresh()}
               />
@@ -521,7 +525,7 @@ export default function PortalCliente({
                   className={`flex w-full items-center justify-center gap-2 rounded-xl py-4 text-lg font-bold text-white shadow-[var(--shadow-glow-sea)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_48px_-22px_rgba(2,132,199,0.85)] ${aplicarDiseno ? '' : 'bg-gradient-to-r from-lux-sea to-lux-turquoise'}`}
                   style={{ background: fondoBarra }}
                 >
-                  <CreditCard size={24} /> Pagar {formatearEuros(pagoInicial)} y confirmar
+                  <CreditCard size={24} /> Pagar {formatearImporte(pagoInicial)} y confirmar
                 </button>
                 <p className="text-center text-xs text-slate-500">
                   La reserva se confirma solo cuando el pago se completa. Todavía no se ha hecho

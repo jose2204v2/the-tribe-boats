@@ -112,16 +112,35 @@ export default function FinanzasPage() {
   const [desde, setDesde] = useState(() => primerDiaMes(fechaHoyISO()));
   const [hasta, setHasta] = useState(() => ultimoDiaMes(fechaHoyISO()));
   const [mesClave, setMesClave] = useState(() => fechaHoyISO().slice(0, 7));
+  // 0053: selector de año (Todos, 2023–2027) e «Incluir históricas».
+  const [anioFiltro, setAnioFiltro] = useState(() => fechaHoyISO().slice(0, 4));
+  const [incluirHistoricas, setIncluirHistoricas] = useState(false);
   const [barcoFiltro, setBarcoFiltro] = useState("");
 
   const empresaActivaId = contexto?.empresaActivaId ?? null;
 
   const aplicarMes = (clave: string) => {
     setMesClave(clave);
+    setAnioFiltro(clave ? clave.slice(0, 4) : "");
     if (!clave) return;
     const base = `${clave}-15`;
     setDesde(primerDiaMes(base));
     setHasta(ultimoDiaMes(base));
+  };
+
+  // 0053: el selector de año fija el rango completo del ejercicio; «Todos»
+  // cubre 2023–2027 (histórico importado + temporada en curso).
+  const aplicarAnio = (valor: string) => {
+    setAnioFiltro(valor);
+    setMesClave("");
+    if (valor === "") return;
+    if (valor === "todos") {
+      setDesde("2023-01-01");
+      setHasta("2027-12-31");
+      return;
+    }
+    setDesde(`${valor}-01-01`);
+    setHasta(`${valor}-12-31`);
   };
 
   const cargar = useCallback(async () => {
@@ -165,10 +184,15 @@ export default function FinanzasPage() {
     }
     setTrabajadores(opcionesTrabajador);
 
-    const [gastosRes, pagosRes, pagosCobroRes] = await Promise.all([
+    const [gastosRes, pagosRes, pagosCobroRes, historicasRes] = await Promise.all([
       supabase.from("gastos_empresa").select("*").eq("empresa_id", empresaId).order("fecha", { ascending: false }),
       supabase.from("pagos_empleados").select("*").eq("empresa_id", empresaId).order("fecha_pago", { ascending: false }),
       supabase.from("pagos").select("amount, status, created_at, linea_id, empresa_cobradora_id").eq("status", "completado").gte("created_at", `${desde}T00:00:00`).lte("created_at", `${hasta}T23:59:59`),
+      // 0053: históricas (importador 2023-2026) solo cuando se pide: no tienen
+      // `pagos` asociados y su ingreso es `reservas.total_price` por su fecha.
+      incluirHistoricas
+        ? supabase.from("reservas").select("barco_id, total_price").eq("es_historica", true).gte("fecha", desde).lte("fecha", hasta)
+        : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (gastosRes.error) setError(gastosRes.error.message);
@@ -198,9 +222,23 @@ export default function FinanzasPage() {
       const claveBarco = barcoId ?? "sin-barco";
       porBarco.set(claveBarco, (porBarco.get(claveBarco) ?? 0) + Number(pago.amount ?? 0));
     }
+    if (incluirHistoricas) {
+      const historicas = (historicasRes.data ?? []) as {
+        barco_id: string | null;
+        total_price: number | null;
+      }[];
+      for (const historica of historicas) {
+        if (!historica.barco_id) continue;
+        if (!opcionesBarco.some((b) => b.id === historica.barco_id)) continue;
+        porBarco.set(
+          historica.barco_id,
+          (porBarco.get(historica.barco_id) ?? 0) + Number(historica.total_price ?? 0)
+        );
+      }
+    }
     setIngresosPorBarco(porBarco);
     setCargando(false);
-  }, [supabase, desde, hasta]);
+  }, [supabase, desde, hasta, incluirHistoricas]);
 
   useEffect(() => {
     const cargarInicial = async () => {
@@ -420,8 +458,17 @@ export default function FinanzasPage() {
 
   const claseInput = "min-h-10 rounded-lg border border-slate-900/12 bg-white px-3 py-2 text-sm text-lux-ink outline-none focus:border-lux-sea";
 
+  // 0053: etiqueta corta del periodo activo (mes → año → todos → personalizado).
+  const etiquetaPeriodo = mesClave
+    ? etiquetaMes(mesClave)
+    : anioFiltro === "todos"
+      ? "todos los años"
+      : anioFiltro
+        ? `año ${anioFiltro}`
+        : "periodo";
+
   const kpis = [
-    { etiqueta: "Ingresos brutos cobrados", valor: ingresosBrutos, detalle: `${etiquetaMes(mesClave)} · pagos completados`, icono: TrendingUp, tono: "text-emerald-600" },
+    { etiqueta: "Ingresos brutos cobrados", valor: ingresosBrutos, detalle: `${etiquetaPeriodo}${incluirHistoricas ? " · con históricas" : ""} · pagos completados`, icono: TrendingUp, tono: "text-emerald-600" },
     { etiqueta: "Comisiones devengadas", valor: comisionesDevengadas, detalle: `${comisionesEnRango.length} comisiones del periodo`, icono: CircleDollarSign, tono: "text-amber-600" },
     { etiqueta: "Comisiones pagadas (historico)", valor: comisionesPagadas, detalle: "confirmadas por la agencia", icono: Check, tono: "text-blue-600" },
     { etiqueta: "Gastos operativos", valor: gastosTotales, detalle: `${gastosFiltrados.length} gastos del periodo`, icono: Receipt, tono: "text-rose-600" },
@@ -468,18 +515,42 @@ export default function FinanzasPage() {
         <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
           <CalendarDays size={13} className="text-lux-sea" /> Periodo y barco
         </p>
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5">
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">Año</span>
+            <select
+              value={anioFiltro}
+              onChange={(e) => aplicarAnio(e.target.value)}
+              className={`${claseInput} w-full`}
+            >
+              <option value="todos">Todos (2023–2027)</option>
+              {["2027", "2026", "2025", "2024", "2023"].map((anio) => (
+                <option key={anio} value={anio}>{anio}</option>
+              ))}
+              <option value="">Personalizado</option>
+            </select>
+          </label>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">Mes</span>
             <input type="month" value={mesClave} onChange={(e) => aplicarMes(e.target.value)} className={`${claseInput} w-full`} />
           </label>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">Desde</span>
-            <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${claseInput} w-full`} />
+            <input
+              type="date"
+              value={desde}
+              onChange={(e) => { setAnioFiltro(""); setDesde(e.target.value); }}
+              className={`${claseInput} w-full`}
+            />
           </label>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">Hasta</span>
-            <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${claseInput} w-full`} />
+            <input
+              type="date"
+              value={hasta}
+              onChange={(e) => { setAnioFiltro(""); setHasta(e.target.value); }}
+              className={`${claseInput} w-full`}
+            />
           </label>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">Barco</span>
@@ -491,9 +562,22 @@ export default function FinanzasPage() {
             </select>
           </label>
         </div>
+        <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+          <input
+            type="checkbox"
+            checked={incluirHistoricas}
+            onChange={(e) => setIncluirHistoricas(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 accent-lux-sea"
+          />
+          <span>
+            <span className="font-semibold text-lux-ink">Incluir históricas</span> · suma las reservas
+            importadas 2023–2026 (su total por fecha de servicio) a ingresos y rentabilidad.
+          </span>
+        </label>
         <p className="mt-2 text-[11px] text-slate-500">
           Periodo activo: {fechaLegible(desde)} → {fechaLegible(hasta)}
           {mesClave ? ` · ${etiquetaMes(`${mesClave}-01`)}` : ""}
+          {incluirHistoricas ? " · con históricas" : ""}
         </p>
       </section>
 

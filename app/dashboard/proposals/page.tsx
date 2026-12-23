@@ -111,6 +111,8 @@ export default function ProposalsPage() {
   const [timeSlot, setTimeSlot] = useState("");
   const [price, setPrice] = useState("");
   const [margen, setMargen] = useState("");
+  // 0053: multimoneda EUR/USD/GBP (Stripe cobra en minúsculas).
+  const [moneda, setMoneda] = useState<"EUR" | "USD" | "GBP">("EUR");
   const [saving, setSaving] = useState(false);
 
   // «Repetir última reserva» (Bloque 2): precio base y margen de la última
@@ -479,7 +481,7 @@ export default function ProposalsPage() {
     setSelectedClient(""); setSelectedBoat("");
     setDate(new Date().toISOString().split("T")[0]);
     setTimeSlot(""); setPrice(""); setBlockedSlots([]); setAppliedRateInfo(null);
-    setMargen(""); setPrecioForzado(null); setUltimaReserva(null);
+    setMargen(""); setMoneda("EUR"); setPrecioForzado(null); setUltimaReserva(null);
     setComisionAcuerdo(null);
     setAcuerdoBarco(null);
     setIsModalOpen(true);
@@ -512,6 +514,7 @@ export default function ProposalsPage() {
       claveFranja: timeSlot,
       precio: Number(price),
       margenAgencia: Number(margen) || 0,
+      moneda,
     });
 
     if (!creada.ok) {
@@ -953,10 +956,27 @@ export default function ProposalsPage() {
                   placeholder="0"
                   className="w-full bg-white/5 text-white px-4 py-2.5 rounded-lg border border-white/10 focus:outline-none focus:border-blue-500 transition-colors"
                 />
+                <label
+                  htmlFor="propuesta-moneda"
+                  className="mt-3 block text-sm font-medium text-slate-300 mb-1"
+                >
+                  {t("propuestas.moneda")}
+                </label>
+                <select
+                  id="propuesta-moneda"
+                  value={moneda}
+                  onChange={(e) => setMoneda(e.target.value as "EUR" | "USD" | "GBP")}
+                  className="w-full bg-white/5 text-white px-4 py-2.5 rounded-lg border border-white/10 focus:outline-none focus:border-blue-500 transition-colors"
+                >
+                  <option value="EUR" className="bg-slate-900">EUR (€)</option>
+                  <option value="USD" className="bg-slate-900">USD ($)</option>
+                  <option value="GBP" className="bg-slate-900">GBP (£)</option>
+                </select>
                 <p className="mt-1 text-[11px] text-slate-400">
                   {t("propuestas.total-cliente")}{" "}
                   <span className="font-semibold text-white">
-                    {(Number(price || 0) + Number(margen || 0)).toLocaleString("es-ES")} €
+                    {(Number(price || 0) + Number(margen || 0)).toLocaleString("es-ES")}{" "}
+                    {moneda === "USD" ? "$" : moneda === "GBP" ? "£" : "€"}
                   </span>{" "}
                   {t("propuestas.total-cliente-nota")}
                 </p>

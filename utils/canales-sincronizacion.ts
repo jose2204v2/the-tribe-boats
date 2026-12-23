@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Database, Json } from '@/utils/database.types';
 import { descargarIcal, diasCubiertosPorEvento, parsearEventosIcs } from '@/utils/ical-entrante';
 import { TBC_MINUTOS_DEFECTO } from '@/utils/brief-v1';
+import { urlPortalCliente } from '@/utils/emails';
 
 /**
  * Sincronización ENTRANTE de canales (THE TRIBE Bloque E, 0042).
@@ -379,13 +380,24 @@ export const reservaExternaWebhookSchema = z.object({
   resumen: z.string().trim().max(200).optional(),
   cliente_nombre: z.string().trim().max(160).optional(),
   cliente_email: z.string().trim().max(200).optional(),
+  /** 0053: teléfono opcional para reutilizar la ficha del cliente en el checkout. */
+  cliente_telefono: z.string().trim().max(40).optional(),
   fecha_inicio: z.string().regex(fechaRe, 'fecha_inicio debe ser AAAA-MM-DD'),
   fecha_fin: z.string().regex(fechaRe, 'fecha_fin debe ser AAAA-MM-DD').optional(),
   hora_inicio: z.string().regex(horaRe, 'hora_inicio debe ser HH:MM').optional(),
   hora_fin: z.string().regex(horaRe, 'hora_fin debe ser HH:MM').optional(),
   clave_franja: z.string().trim().min(1).max(120).optional(),
   importe: z.coerce.number().min(0, 'importe no puede ser negativo').max(999_999).optional(),
-  moneda: z.string().trim().length(3, 'moneda debe ser un código de 3 letras').optional(),
+  /** 0053: multimoneda EUR/USD/GBP (se guarda en mayúsculas y Stripe cobra en minúsculas). */
+  moneda: z
+    .string()
+    .trim()
+    .transform((valor) => valor.toUpperCase())
+    .refine(
+      (valor) => valor === 'EUR' || valor === 'USD' || valor === 'GBP',
+      'moneda debe ser EUR, USD o GBP'
+    )
+    .optional(),
   /** 0050: `tbc` retiene la franja temporalmente; `confirmada` la bloquea; `cancelada` la libera. */
   estado: z.enum(['tbc', 'confirmada', 'cancelada']).optional(),
   /** 0050: vencimiento del TBC en ISO 8601 (por defecto, `config_armador.minutos_tbc`). */
@@ -410,6 +422,10 @@ export type ReservaExternaAplicada = {
   bloqueos: number;
   /** 0050: vencimiento del TBC; `null` en confirmadas y canceladas. */
   expira_el: string | null;
+  /** 0053: propuesta de checkout enlazada al TBC (`/client/[id]`); `null` si no aplica. */
+  propuesta_id: string | null;
+  /** 0053: URL del portal del cliente para cobrar el TBC; `null` si no hay importe/franja. */
+  checkout_url: string | null;
 };
 
 export type ResultadoWebhook =
@@ -490,7 +506,7 @@ export async function aplicarReservaExternaWebhook(
         hora_fin: entrada.hora_fin ?? null,
         clave_franja: pedida,
         importe: entrada.importe ?? null,
-        moneda: (entrada.moneda ?? 'EUR').toUpperCase(),
+        moneda: normalizarMonedaCanal(entrada.moneda),
         estado,
         origen: 'webhook',
         datos_origen: entrada as unknown as Json,
@@ -515,6 +531,8 @@ export async function aplicarReservaExternaWebhook(
     fecha_fin: dias[dias.length - 1],
     franjas: claves,
     expira_el: expiraEl,
+    propuesta_id: null as string | null,
+    checkout_url: null as string | null,
   };
   const rango = dias[0] === dias[dias.length - 1] ? dias[0] : `${dias[0]} → ${dias[dias.length - 1]}`;
 
@@ -557,7 +575,182 @@ export async function aplicarReservaExternaWebhook(
     actor: plataforma,
   });
 
-  return { ok: true, data: { ...base, bloqueos: bloqueo.filas } };
+  // 0053 · Checkout del TBC de canal: con franja concreta e importe > 0 se crea
+  // (o reutiliza) la propuesta enlazada y se devuelve el portal del cliente
+  // para que pague en línea. Sin importe o con varias franjas queda solo el TBC.
+  let checkout: { propuestaId: string; checkoutUrl: string } | null = null;
+  if (estado === 'tbc') {
+    const claveCheckout = pedida ?? (claves.length === 1 ? claves[0] : null);
+    const importeCheckout = Number(entrada.importe ?? 0);
+    if (claveCheckout && importeCheckout > 0) {
+      checkout = await prepararCheckoutTbc(admin, {
+        empresaId,
+        barcoId: barco.id,
+        reservaExternaId: fila.id,
+        fecha: dias[0],
+        claveFranja: claveCheckout,
+        importe: Math.round(importeCheckout * 100) / 100,
+        moneda: normalizarMonedaCanal(entrada.moneda),
+        clienteNombre: entrada.cliente_nombre ?? null,
+        clienteEmail: entrada.cliente_email ?? null,
+        clienteTelefono: entrada.cliente_telefono ?? null,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...base,
+      bloqueos: bloqueo.filas,
+      propuesta_id: checkout?.propuestaId ?? null,
+      checkout_url: checkout?.checkoutUrl ?? null,
+    },
+  };
+}
+
+/**
+ * 0053: propuesta de checkout para un TBC de canal.
+ * - Si ya existe la propuesta enlazada (`propuestas.reserva_externa_id`) se
+ *   reutiliza y, mientras no haya reserva pagada ni esté cerrada, se refresca
+ *   fecha/franja/importe/moneda con lo que reenvía el canal.
+ * - Si no existe, resuelve el cliente por email/teléfono dentro de la empresa
+ *   (o lo da de alta) y crea la propuesta en estado `enviada`.
+ */
+async function prepararCheckoutTbc(
+  admin: Admin,
+  datos: DatosCheckoutCanal
+): Promise<{ propuestaId: string; checkoutUrl: string } | null> {
+  const { data: existente } = await admin
+    .from('propuestas')
+    .select('id, status')
+    .eq('reserva_externa_id', datos.reservaExternaId)
+    .maybeSingle();
+
+  if (existente) {
+    const { data: reservaActiva } = await admin
+      .from('reservas')
+      .select('id')
+      .eq('proposal_id', existente.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (
+      !reservaActiva &&
+      existente.status !== 'rechazada' &&
+      existente.status !== 'expirada'
+    ) {
+      const clienteId = await resolverClienteCanal(admin, datos);
+      await admin
+        .from('propuestas')
+        .update({
+          fecha: datos.fecha,
+          clave_franja: datos.claveFranja,
+          base_price: datos.importe,
+          total_price: datos.importe,
+          moneda: datos.moneda,
+          ...(clienteId ? { cliente_id: clienteId } : {}),
+        })
+        .eq('id', existente.id);
+    }
+    return { propuestaId: existente.id, checkoutUrl: urlPortalCliente(existente.id) };
+  }
+
+  const clienteId = await resolverClienteCanal(admin, datos);
+  const { data: creada, error } = await admin
+    .from('propuestas')
+    .insert({
+      agencia_id: datos.empresaId,
+      cliente_id: clienteId,
+      barco_id: datos.barcoId,
+      fecha: datos.fecha,
+      clave_franja: datos.claveFranja,
+      base_price: datos.importe,
+      total_price: datos.importe,
+      moneda: datos.moneda,
+      status: 'enviada',
+      reserva_externa_id: datos.reservaExternaId,
+    })
+    .select('id')
+    .single();
+
+  if (error || !creada) return null;
+  return { propuestaId: creada.id, checkoutUrl: urlPortalCliente(creada.id) };
+}
+
+/** 0053: normaliza la moneda del canal a EUR/USD/GBP (desconocida ⇒ EUR). */
+function normalizarMonedaCanal(valor: string | undefined): 'EUR' | 'USD' | 'GBP' {
+  const mayus = (valor ?? 'EUR').trim().toUpperCase();
+  return mayus === 'USD' || mayus === 'GBP' ? mayus : 'EUR';
+}
+
+type DatosCheckoutCanal = {
+  empresaId: string;
+  barcoId: string;
+  reservaExternaId: string;
+  fecha: string;
+  claveFranja: string;
+  importe: number;
+  moneda: 'EUR' | 'USD' | 'GBP';
+  clienteNombre: string | null;
+  clienteEmail: string | null;
+  clienteTelefono: string | null;
+};
+
+/**
+ * 0053: cliente del checkout de canal por email o teléfono (dentro de la empresa
+ * de la API key); si no existe y hay nombre, se crea la ficha.
+ */
+async function resolverClienteCanal(
+  admin: Admin,
+  datos: Pick<DatosCheckoutCanal, 'empresaId' | 'clienteNombre' | 'clienteEmail' | 'clienteTelefono'>
+): Promise<string | null> {
+  const email = datos.clienteEmail?.trim().toLowerCase() ?? '';
+  const telefono = datos.clienteTelefono?.trim() ?? '';
+  const nombre = datos.clienteNombre?.trim() ?? '';
+
+  if (email) {
+    const patron = email.replace(/[\\%_]/g, (caracter) => `\\${caracter}`);
+    const { data } = await admin
+      .from('clientes')
+      .select('id')
+      .eq('agencia_propietaria_id', datos.empresaId)
+      .ilike('email', patron)
+      .limit(1)
+      .maybeSingle();
+    if (data) return data.id;
+  }
+
+  if (telefono) {
+    const { data } = await admin
+      .from('clientes')
+      .select('id')
+      .eq('agencia_propietaria_id', datos.empresaId)
+      .eq('phone', telefono)
+      .limit(1)
+      .maybeSingle();
+    if (data) return data.id;
+  }
+
+  if (!nombre) return null;
+
+  const partes = nombre.split(/\s+/);
+  const nombrePila = partes.shift() ?? nombre;
+  const { data: creado, error } = await admin
+    .from('clientes')
+    .insert({
+      agencia_propietaria_id: datos.empresaId,
+      nombre: nombrePila.slice(0, 120),
+      apellidos: partes.join(' ').slice(0, 160),
+      email: email || null,
+      phone: telefono || null,
+      consentimiento_rgpd: false,
+    })
+    .select('id')
+    .single();
+
+  if (error || !creado) return null;
+  return creado.id;
 }
 
 /** Minutos de TBC configurados por el armador (cae a 4320 = 72 h del Brief v1.0). */

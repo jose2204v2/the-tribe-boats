@@ -31,6 +31,8 @@ export type PortalPropuesta = {
   fecha: string;
   claveFranja: string;
   estado: string;
+  /** 0053: moneda con la que se muestra y cobra la propuesta (EUR/USD/GBP). */
+  moneda: 'EUR' | 'USD' | 'GBP';
 };
 
 export type PortalTbc = {

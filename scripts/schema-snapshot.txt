@@ -29,6 +29,13 @@
 # y `notas_migracion text` (importador histórico 2023-2026 y alta manual 2027).
 # Sin cambios en políticas RLS ni funciones; reflejados aquí para regenerar
 # `utils/database.types.ts`.
+#
+# Nota (0053): `propuestas` gana `moneda text not null default 'EUR'` y
+# `reserva_externa_id uuid` (FK a `reservas_externas`, checkout del TBC de canal);
+# `reservas` gana `moneda text not null default 'EUR'` y `capitan_nombre text`;
+# `reserva_contratos` gana `firmado_externamente bool not null default false`.
+# Sin cambios en políticas RLS ni funciones; reflejados aquí para regenerar
+# `utils/database.types.ts`.
 
 [TABLES]
 acuerdos_agencia|id:uuid:=,armador_id:uuid:!,agencia_id:uuid:!,barcos:arr:uuid:?,flota_completa:bool:=,pct_comision:numeric:?,base_comisionable:text:?,conceptos_excluidos:arr:text:?,created_at:timestamptz:=,updated_at:timestamptz:=,puede_cobrar_deposito:bool:=,condiciones_texto:text:?,firmado_armador_el:timestamptz:?,firmado_armador_nombre:text:?,firmado_agencia_el:timestamptz:?,firmado_agencia_nombre:text:?
@@ -70,13 +77,13 @@ pasajeros|id:uuid:=,reserva_id:uuid:?,first_name:text:!,last_name:text:!,documen
 politicas_cancelacion|id:uuid:=,empresa_id:uuid:!,tramos:Json:?,causas_fuerza_mayor:arr:text:?,texto_cliente:text:?,created_at:timestamptz:=,updated_at:timestamptz:=
 productos_agencia|id:uuid:=,agencia_id:uuid:!,tipo:text:!,nombre:text:!,precio:numeric:=,componentes:arr:text:?,visibilidad:text:=,created_at:timestamptz:=,updated_at:timestamptz:=
 propinas|id:uuid:=,reserva_id:uuid:?,importe:numeric:!,notas:text:?,created_at:timestamptz:?,capitan_id:uuid:?,metodo:text:?
-propuestas|id:uuid:=,agencia_id:uuid:?,cliente_id:uuid:?,barco_id:uuid:?,fecha:date:!,clave_franja:text:!,base_price:numeric:!,extras_price:numeric:?,discount:numeric:?,total_price:numeric:!,status:enum:proposal_status:?,created_at:timestamptz:?,terminos_aceptados_at:timestamptz:?,version_terminos:text:?
+propuestas|id:uuid:=,agencia_id:uuid:?,cliente_id:uuid:?,barco_id:uuid:?,fecha:date:!,clave_franja:text:!,base_price:numeric:!,extras_price:numeric:?,discount:numeric:?,total_price:numeric:!,status:enum:proposal_status:?,created_at:timestamptz:?,terminos_aceptados_at:timestamptz:?,version_terminos:text:?,moneda:text:=,reserva_externa_id:uuid:?
 publicaciones_marketing|id:uuid:=,title:text:!,platform:text:!,content:text:!,boat_id:uuid:?,status:text:?,scheduled_date:date:?,created_at:timestamptz:?
 reembolsos|id:uuid:=,pago_id:uuid:?,importe:numeric:=,motivo:text:?,incluye_tasa:bool:=,created_at:timestamptz:=,updated_at:timestamptz:=,stripe_refund_id:text:?,stripe_account_id:text:?,cancelado_por:uuid:?,porcentaje:numeric:?
 registro_auditoria|id:int8:!,tabla_afectada:text:!,operacion:text:!,datos_anteriores:Json:?,datos_nuevos:Json:?,usuario_id:uuid:?,fecha:timestamptz:?
-reservas|id:uuid:=,proposal_id:uuid:?,cliente_id:uuid:?,barco_id:uuid:?,fecha:date:!,clave_franja:text:!,status:enum:reservation_status:?,total_price:numeric:!,assigned_captain_id:uuid:?,created_at:timestamptz:?,cancelada_el:timestamptz:?,cancelada_por:uuid:?,motivo_cancelacion:text:?,checkin_token:uuid:=,email_confirmacion_el:timestamptz:?,notas_especiales:text:?,sustituciones_stock:Json:=,preembarque_48h_el:timestamptz:?,alerta_24h_el:timestamptz:?,es_historica:bool:=,origen_registro:text:=,archivo_origen_hash:text:?,notas_migracion:text:?
+reservas|id:uuid:=,proposal_id:uuid:?,cliente_id:uuid:?,barco_id:uuid:?,fecha:date:!,clave_franja:text:!,status:enum:reservation_status:?,total_price:numeric:!,assigned_captain_id:uuid:?,created_at:timestamptz:?,cancelada_el:timestamptz:?,cancelada_por:uuid:?,motivo_cancelacion:text:?,checkin_token:uuid:=,email_confirmacion_el:timestamptz:?,notas_especiales:text:?,sustituciones_stock:Json:=,preembarque_48h_el:timestamptz:?,alerta_24h_el:timestamptz:?,es_historica:bool:=,origen_registro:text:=,archivo_origen_hash:text:?,notas_migracion:text:?,moneda:text:=,capitan_nombre:text:?
 reserva_tripulacion|id:uuid:=,reserva_id:uuid:!,usuario_id:uuid:!,rol_en_salida:text:=,created_at:timestamptz:=
-reserva_contratos|id:uuid:=,reserva_id:uuid:!,capitan_id:uuid:?,capitan_nombre:text:!,titular_nombre:text:!,titular_documento:text:!,acompanantes:Json:=,texto_contrato:text:!,firma_datos:text:!,firmado_en:timestamptz:=,creado_en:timestamptz:=,actualizado_en:timestamptz:=
+reserva_contratos|id:uuid:=,reserva_id:uuid:!,capitan_id:uuid:?,capitan_nombre:text:!,titular_nombre:text:!,titular_documento:text:!,acompanantes:Json:=,texto_contrato:text:!,firma_datos:text:!,firmado_en:timestamptz:=,creado_en:timestamptz:=,actualizado_en:timestamptz:=,firmado_externamente:bool:=
 reservas_externas|id:uuid:=,empresa_id:uuid:!,barco_id:uuid:!,feed_id:uuid:?,plataforma:text:=,uid_externo:text:!,resumen:text:?,cliente_nombre:text:?,cliente_email:text:?,fecha_inicio:date:!,fecha_fin:date:!,hora_inicio:time:?,hora_fin:time:?,clave_franja:text:?,importe:numeric:?,moneda:text:=,estado:text:=,origen:text:=,datos_origen:Json:=,created_at:timestamptz:=,updated_at:timestamptz:=,expira_el:timestamptz:?
 solicitudes_deposito_broker|id:uuid:=,empresa_id:uuid:!,agencia_id:uuid:?,reserva_id:uuid:?,barco_id:uuid:?,cliente_nombre:text:?,importe:numeric:!,metodo:text:=,referencia:text:?,fecha_cobro:date:=,estado:text:=,saldo_recalculado:numeric:?,verificado_por:uuid:?,verificado_el:timestamptz:?,motivo_rechazo:text:?,created_by:uuid:?,created_at:timestamptz:=,updated_at:timestamptz:=
 stock_paquete_base|id:uuid:=,empresa_id:uuid:!,nombre:text:!,categoria:text:=,unidad:text:=,modo_calculo:text:=,cantidad_por_pasajero:numeric:?,cantidad_fija:numeric:?,orden:int4:=,activo:bool:=,notas:text:?,created_at:timestamptz:=,updated_at:timestamptz:=
@@ -193,6 +200,7 @@ productos_agencia>agencia_id>empresas>productos_agencia_agencia_id_fkey
 propinas>capitan_id>usuarios>propinas_capitan_id_fkey
 propinas>reserva_id>reservas>tips_reservation_id_fkey
 propuestas>agencia_id>empresas>proposals_agency_id_fkey
+propuestas>reserva_externa_id>reservas_externas>propuestas_reserva_externa_id_fkey
 propuestas>barco_id>barcos>proposals_boat_id_fkey
 propuestas>cliente_id>clientes>proposals_client_id_fkey
 publicaciones_marketing>boat_id>barcos>marketing_posts_boat_id_fkey

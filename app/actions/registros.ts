@@ -139,6 +139,9 @@ const propuestaSchema = z.object({
   // Margen comercial de la agencia sobre la tarifa del armador: `precio` es el
   // precio base del barco y el total es `precio + margenAgencia` (v3 §5.2 paso 2).
   margenAgencia: z.number().min(0, 'El margen no puede ser negativo').max(1_000_000).default(0),
+  // 0053: multimoneda EUR/USD/GBP. Se guarda en mayúsculas; Stripe la recibe en
+  // minúsculas al crear el PaymentIntent.
+  moneda: z.enum(['EUR', 'USD', 'GBP']).default('EUR'),
 });
 
 export type NuevoBarcoInput = z.input<typeof barcoSchema>;
@@ -571,6 +574,7 @@ export async function crearPropuesta(
       clave_franja: parsed.data.claveFranja,
       base_price: parsed.data.precio,
       total_price: total,
+      moneda: parsed.data.moneda,
       status: 'borrador',
     })
     .select('id')

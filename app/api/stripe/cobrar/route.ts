@@ -386,7 +386,7 @@ export async function POST(req: Request) {
     // ---- 1. La propuesta debe seguir vigente --------------------------------
     const { data: propuesta } = await admin
       .from('propuestas')
-      .select('id, status, barco_id, fecha, clave_franja')
+      .select('id, status, barco_id, fecha, clave_franja, moneda')
       .eq('id', propuestaId)
       .maybeSingle();
 
@@ -396,6 +396,12 @@ export async function POST(req: Request) {
     if (propuesta.status === 'rechazada' || propuesta.status === 'expirada') {
       return errorJson('Esta propuesta está cerrada y no admite pagos.', 409);
     }
+
+    // 0053: multimoneda. Se guarda en mayúsculas (EUR/USD/GBP) y Stripe exige
+    // el código ISO en minúsculas (eur/usd/gbp).
+    const monedaPropuesta: 'EUR' | 'USD' | 'GBP' =
+      propuesta.moneda === 'USD' || propuesta.moneda === 'GBP' ? propuesta.moneda : 'EUR';
+    const monedaStripe = monedaPropuesta.toLowerCase();
 
     const { data: reservaExistente } = await admin
       .from('reservas')
@@ -627,7 +633,7 @@ export async function POST(req: Request) {
           const pi = await stripe.paymentIntents.create(
             {
               amount: Math.round(grupo.importe * 100),
-              currency: 'eur',
+              currency: monedaStripe,
               payment_method: cloneId,
               confirm: true,
               // Métodos automáticos (tarjeta incluida) con confirmación en el
@@ -795,6 +801,13 @@ export async function POST(req: Request) {
         { reservaId: null, confirmada: false }
       );
     }
+
+    // 0053: la reserva hereda la moneda de la propuesta (la RPC de confirmación
+    // no la copia y `reservas.moneda` cae a 'EUR' por defecto).
+    await admin
+      .from('reservas')
+      .update({ moneda: monedaPropuesta })
+      .eq('id', fila.reserva_id);
 
     // Email de confirmación con QR de embarque (idempotente por reserva).
     const final = await finalizarReservaSiPagada(fila.reserva_id);

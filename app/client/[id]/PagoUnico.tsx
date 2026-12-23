@@ -8,7 +8,7 @@ import type { Stripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { CreditCard, Lock, ShieldCheck } from 'lucide-react';
 import { crearSetupIntentPago } from './actions';
-import { formatearEuros } from './formato';
+import { formatearMoneda, type MonedaPortal } from './formato';
 
 /**
  * Pago único con tarjeta y soporte de **3D Secure** (v3 §5.1–§5.2).
@@ -58,11 +58,13 @@ async function pedirCobro(cuerpo: Record<string, unknown>): Promise<RespuestaCob
 function FormularioPago({
   propuestaId,
   total,
+  moneda,
   publishableKey,
   onPagado,
 }: {
   propuestaId: string;
   total: number;
+  moneda: MonedaPortal;
   publishableKey: string;
   onPagado: () => void;
 }) {
@@ -240,7 +242,7 @@ function FormularioPago({
       <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center">
         <p className="text-lg font-bold text-emerald-700">¡Pago completado!</p>
         <p className="mt-1 text-sm text-emerald-800/80">
-          Hemos recibido {formatearEuros(total)}. Tu reserva queda confirmada.
+          Hemos recibido {formatearMoneda(total, moneda)}. Tu reserva queda confirmada.
         </p>
       </div>
     );
@@ -280,7 +282,7 @@ function FormularioPago({
           ? autenticando
             ? 'Verificando con tu banco…'
             : 'Procesando pago...'
-          : `Pagar ${formatearEuros(total)}`}
+          : `Pagar ${formatearMoneda(total, moneda)}`}
       </button>
 
       <p className="flex items-center justify-center gap-1 text-[11px] text-slate-500">
@@ -293,11 +295,14 @@ function FormularioPago({
 export default function PagoUnico({
   propuestaId,
   total,
+  moneda = 'EUR',
   publishableKey,
   onPagado,
 }: {
   propuestaId: string;
   total: number;
+  /** 0053: moneda de la propuesta (EUR/USD/GBP). */
+  moneda?: MonedaPortal;
   publishableKey: string | null;
   onPagado: () => void;
 }) {
@@ -359,7 +364,7 @@ export default function PagoUnico({
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">
           Pago único seguro
         </p>
-        <p className="font-display text-lg font-semibold text-lux-navy">{formatearEuros(total)}</p>
+        <p className="font-display text-lg font-semibold text-lux-navy">{formatearMoneda(total, moneda)}</p>
       </div>
 
       <Elements
@@ -373,6 +378,7 @@ export default function PagoUnico({
         <FormularioPago
           propuestaId={propuestaId}
           total={total}
+          moneda={moneda}
           publishableKey={publishableKey}
           onPagado={onPagado}
         />

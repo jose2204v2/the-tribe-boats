@@ -1,6 +1,6 @@
 # CONTEXT — Boating Ibiza / THE TRIBE
 
-> Estado vigente del proyecto (última actualización: 2026-12-17).
+> Estado vigente del proyecto (última actualización: 2026-12-22).
 > Histórico de las entradas `0001`–`0049`: [`docs/archivo/CONTEXT-HISTORICO-0001-0049.md`](docs/archivo/CONTEXT-HISTORICO-0001-0049.md).
 
 ## 1. Qué es este proyecto
@@ -31,7 +31,7 @@ tarea.
 - **Estructura**: `app/` (Server Components por defecto; `"use client"`
   justificado), `app/actions/` (Server Actions con Zod), `app/api/` (webhooks y
   endpoints públicos/internos), `utils/` (helpers; `server-only` cuando toca),
-  `supabase/migrations/` (última aplicada: `0052`), `scripts/`, `docs/`.
+  `supabase/migrations/` (última aplicada: `0053`), `scripts/`, `docs/`.
 - **Multi-tenant**: el vínculo usuario–empresa vive **solo** en `membresias`
   (N:M); RLS estricto; helpers `SECURITY DEFINER` en esquema `private`
   (`search_path = ''`, `EXECUTE` solo `authenticated`); ninguna política para
@@ -184,6 +184,42 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0053 — Multimoneda EUR/USD/GBP, checkout del TBC de canal, QR
+  inmediato en alta manual y finanzas por año — 2026-12-22** (vigente):
+  - `0053_multimoneda_qr_manual_analiticas.sql`: `propuestas.moneda` y
+    `reservas.moneda` (CHECK EUR/USD/GBP, default `'EUR'`),
+    `reservas.capitan_nombre`, `propuestas.reserva_externa_id` (FK a
+    `reservas_externas` + índice único parcial `uq_propuestas_reserva_externa`),
+    `reserva_contratos.firmado_externamente` y CHECK de `firma_datos` ampliado
+    con el marcador `'firmado_externamente'`; índices por moneda y
+    `idx_reservas_es_historica_fecha`. `scripts/schema-snapshot.txt` y
+    `utils/database.types.ts` regenerados (`node scripts/generate-db-types.mjs`).
+  - **TBC de canal con checkout**: `POST /api/canales/reservas` acepta
+    `cliente_telefono` y valida `moneda` (EUR/USD/GBP, transformada a
+    mayúsculas). Si el `tbc` trae `clave_franja` (o una sola franja) e
+    `importe > 0`, `utils/canales-sincronizacion.ts` crea o reutiliza la
+    propuesta enlazada (`prepararCheckoutTbc` + `resolverClienteCanal`) y la
+    respuesta incluye `checkout_url` (`urlPortalCliente`) y `propuesta_id`.
+  - **Alta manual 2027**: `crearReservaManual` acepta `moneda`,
+    `capitanNombre` y `contratoFirmadoExternamente` (default `true`); con la
+    casilla marcada inserta el snapshot de `reserva_contratos` con firma externa
+    (`crearContratoExterno`) para que el QR de embarque esté disponible al
+    instante (rollback completo si falla). `AltaReservaManual.tsx` suma moneda,
+    capitán y la casilla «Contrato ya firmado externamente».
+  - **Multimoneda**: `propuestaSchema`/`crearPropuesta` aceptan `moneda`;
+    `app/dashboard/proposals/page.tsx` suma selector EUR/USD/GBP (i18n
+    `propuestas.moneda`); `/api/stripe/cobrar` lee `propuestas.moneda`, crea el
+    PaymentIntent con `moneda.toLowerCase()` y copia la moneda a la reserva
+    confirmada; el portal `/client/[id]` (`formatearMoneda`, `PortalPropuesta.moneda`
+    y `PagoUnico`) muestra los importes en la moneda de la propuesta y no pinta
+    como imagen la firma externa.
+  - **Finanzas**: `/dashboard/finanzas` suma selector de año (Todos 2023–2027,
+    2023–2027, Personalizado) y casilla «Incluir históricas» que suma
+    `reservas.total_price` de `es_historica = true` por fecha de servicio a
+    ingresos y rentabilidad por barco.
+  - Tutoriales actualizados: `nueva-propuesta`, `alta-manual`, `filtros-finanzas`
+    y `guia-webhook` (ES/EN). Gate: `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+    `BUILD_EXIT=0`, `GATE_BUILD_OK` (2026-12-22).
 - **Bloque 0050 — Visibilidad global de flota del armador (migración `0049`) —
   2026-12-17**: helpers `private.cliente_visible_flota(uuid)` y
   `private.empresa_colaboradora_flota(uuid)` + políticas SELECT aditivas
@@ -241,6 +277,11 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0053 en vivo**: aplicar `0053_multimoneda_qr_manual_analiticas.sql` en
+  Supabase y probar: webhook `tbc` con `clave_franja` + `importe` → respuesta con
+  `checkout_url` → pago en `/client/[id]` con moneda USD/GBP; alta manual 2027
+  con «Contrato ya firmado externamente» → QR visible al instante; selector de
+  año y «Incluir históricas» en `/dashboard/finanzas` con datos reales.
 - **Entorno**: faltan `SUPABASE_SERVICE_ROLE_KEY`, `STRIPE_SECRET_KEY`,
   `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `RESEND_API_KEY`,
   `CRON_SECRET` y `NEXT_PUBLIC_SITE_URL` en `.env.local`/Vercel; definir también

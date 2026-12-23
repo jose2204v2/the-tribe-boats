@@ -90,7 +90,7 @@ export default async function ClientPortalPage({
   const { data: propuesta, error: propuestaError } = await admin
     .from('propuestas')
     .select(
-      'id, fecha, clave_franja, status, base_price, total_price, barco_id, agencia_id, clientes (nombre, apellidos), barcos (nombre, capacidad, imagenes, experiencias, ficha_pdf_url, modalidad_tarifa), empresas (nombre, whatsapp_comercial, cliente_contacto_telefono, brand_color, captacion_visual)'
+      'id, fecha, clave_franja, status, base_price, total_price, moneda, barco_id, agencia_id, clientes (nombre, apellidos), barcos (nombre, capacidad, imagenes, experiencias, ficha_pdf_url, modalidad_tarifa), empresas (nombre, whatsapp_comercial, cliente_contacto_telefono, brand_color, captacion_visual)'
     )
     .eq('id', propuestaId)
     .maybeSingle();
@@ -245,6 +245,8 @@ export default async function ClientPortalPage({
     fecha: propuesta.fecha,
     claveFranja: propuesta.clave_franja,
     estado: propuesta.status ?? 'borrador',
+    // 0053: moneda de la propuesta (EUR por defecto si la columna viene vacía).
+    moneda: propuesta.moneda === 'USD' || propuesta.moneda === 'GBP' ? propuesta.moneda : 'EUR',
   };
 
   const reservaPortal: PortalReserva = reserva
@@ -418,7 +420,11 @@ async function cargarContratoPortal(
       titularDocumento: contrato.titular_documento,
       acompanantes: leerAcompanantesPortal(contrato.acompanantes),
       firmadoEl: contrato.firmado_en,
-      firmaDatos: contrato.firma_datos,
+      // 0053: los contratos firmados externamente (alta manual) guardan un
+      // marcador en `firma_datos` en vez de un PNG: no se pinta como imagen.
+      firmaDatos: contrato.firma_datos.startsWith('data:image/png;base64,')
+        ? contrato.firma_datos
+        : null,
     };
   }
 
