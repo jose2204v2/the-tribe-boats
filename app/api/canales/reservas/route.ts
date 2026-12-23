@@ -16,6 +16,11 @@ import { limitar, obtenerIp } from '@/utils/rate-limit';
  *   propuesta enlazada y la respuesta incluye `checkout_url`
  *   (`<SITE_URL>/client/<propuestaId>`) para que el cliente pague en línea con
  *   la moneda `moneda` (EUR/USD/GBP; Stripe cobra en minúsculas).
+ * - 0054: acepta `pasajeros`, `experiencia` y `extras_ids` (UUID de extras de
+ *   pago de la empresa) y recalcula en servidor el total oficial desde `tarifas`
+ *   + `extras`; si no hay tarifa para esa franja/fecha se mantiene `importe`
+ *   como respaldo. La respuesta desglosa `importe`, `importe_base`,
+ *   `importe_extras`, `fuente_precio`, `moneda`, `pasajeros` y `experiencia`.
  * Un TBC vencido se libera solo (job pg_cron `liberar-tbc-externas-cada-minuto`).
  * Respuestas: 201 alta/confirmación/TBC, 200 cancelación, 400 datos inválidos
  * (fechas, clave_franja, expira_el en pasado), 409 franja ocupada por una

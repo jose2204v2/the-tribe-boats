@@ -70,6 +70,8 @@ function hoyISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+const fechaISORe = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * Ocupaciones en tiempo real por barco: reservas confirmadas/en curso y
  * bloqueos de disponibilidad `tbc` (vigentes) o `bloqueado`, desde hoy.
@@ -77,15 +79,20 @@ function hoyISO(): string {
  * Desde 0050 los TBC recibidos por webhook (`reservas_externas.estado = 'tbc'`)
  * salen como `tipo: 'tbc'` con `estado: 'canal:<plataforma>'`, igual que en el
  * feed `.ics` y en `GET /api/canales/flota`.
+ * 0054: acepta `rango` opcional (`desde`/`hasta` en AAAA-MM-DD) para acotar las
+ * ocupaciones que publica `GET /api/canales/flota`; sin `hasta` se comporta
+ * como antes (desde hoy, sin tope superior).
  */
 export async function obtenerOcupaciones(
   admin: Admin,
   empresaId: string,
-  barcoIds: string[]
+  barcoIds: string[],
+  rango?: { desde?: string; hasta?: string }
 ): Promise<Map<string, OcupacionCanales[]>> {
   const mapa = new Map<string, OcupacionCanales[]>();
   if (barcoIds.length === 0) return mapa;
-  const desde = hoyISO();
+  const desde = rango?.desde && fechaISORe.test(rango.desde) ? rango.desde : hoyISO();
+  const hasta = rango?.hasta && fechaISORe.test(rango.hasta) ? rango.hasta : null;
   const anadir = (barcoId: string | null, ocupacion: OcupacionCanales) => {
     if (!barcoId) return;
     const lista = mapa.get(barcoId) ?? [];
@@ -93,35 +100,39 @@ export async function obtenerOcupaciones(
     mapa.set(barcoId, lista);
   };
 
+  const consultaReservas = admin
+    .from('reservas')
+    .select('id, barco_id, fecha, clave_franja, status')
+    .in('barco_id', barcoIds)
+    .in('status', ['confirmada', 'en_curso'])
+    .gte('fecha', desde);
+  const consultaDisponibilidad = admin
+    .from('disponibilidad')
+    .select('id, barco_id, fecha, clave_franja, estado, expires_at, reserva_externa_id')
+    .in('barco_id', barcoIds)
+    .in('estado', ['tbc', 'bloqueado'])
+    .gte('fecha', desde);
+  const consultaExternas = admin
+    .from('reservas_externas')
+    .select(
+      'id, barco_id, plataforma, fecha_inicio, fecha_fin, hora_inicio, hora_fin, clave_franja, estado, expira_el'
+    )
+    .in('barco_id', barcoIds)
+    .in('estado', ['confirmada', 'tbc'])
+    .gte('fecha_fin', desde);
+
   const [{ data: franjas }, { data: reservas }, { data: disponibilidades }, { data: externas }] = await Promise.all([
     admin
       .from('franjas_horarias')
       .select('clave, hora_inicio, hora_fin, empresa_id')
       .or(`empresa_id.eq.${empresaId},empresa_id.is.null`),
-    admin
-      .from('reservas')
-      .select('id, barco_id, fecha, clave_franja, status')
-      .in('barco_id', barcoIds)
-      .in('status', ['confirmada', 'en_curso'])
-      .gte('fecha', desde)
+    (hasta ? consultaReservas.lte('fecha', hasta) : consultaReservas)
       .order('fecha', { ascending: true })
       .limit(1000),
-    admin
-      .from('disponibilidad')
-      .select('id, barco_id, fecha, clave_franja, estado, expires_at, reserva_externa_id')
-      .in('barco_id', barcoIds)
-      .in('estado', ['tbc', 'bloqueado'])
-      .gte('fecha', desde)
+    (hasta ? consultaDisponibilidad.lte('fecha', hasta) : consultaDisponibilidad)
       .order('fecha', { ascending: true })
       .limit(1000),
-    admin
-      .from('reservas_externas')
-      .select(
-        'id, barco_id, plataforma, fecha_inicio, fecha_fin, hora_inicio, hora_fin, clave_franja, estado, expira_el'
-      )
-      .in('barco_id', barcoIds)
-      .in('estado', ['confirmada', 'tbc'])
-      .gte('fecha_fin', desde)
+    (hasta ? consultaExternas.lte('fecha_inicio', hasta) : consultaExternas)
       .order('fecha_inicio', { ascending: true })
       .limit(1000),
   ]);
@@ -191,6 +202,7 @@ export async function obtenerOcupaciones(
     const fin = r.hora_fin ? r.hora_fin.slice(0, 5) : horas.fin || null;
     for (const fecha of diasDelRango(r.fecha_inicio, r.fecha_fin, 90)) {
       if (fecha < desde) continue;
+      if (hasta && fecha > hasta) continue;
       anadir(r.barco_id, {
         tipo: esTbc ? 'tbc' : 'reserva',
         id: `${r.id}#${fecha}`,

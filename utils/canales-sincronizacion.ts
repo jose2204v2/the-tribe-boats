@@ -6,6 +6,7 @@ import type { Database, Json } from '@/utils/database.types';
 import { descargarIcal, diasCubiertosPorEvento, parsearEventosIcs } from '@/utils/ical-entrante';
 import { TBC_MINUTOS_DEFECTO } from '@/utils/brief-v1';
 import { urlPortalCliente } from '@/utils/emails';
+import { calculateFinalPrice, findApplicableRate, type Rate } from '@/utils/pricing';
 
 /**
  * Sincronización ENTRANTE de canales (THE TRIBE Bloque E, 0042).
@@ -20,6 +21,13 @@ import { urlPortalCliente } from '@/utils/emails';
  *   `config_armador.minutos_tbc` o 4320 min) retiene las franjas en
  *   `disponibilidad` con `estado = 'tbc'` y `expires_at`; confirmar lo promueve
  *   a `reservado` sin expiración y cancelar (o vencer) lo libera.
+ * - 0054: el webhook acepta además `pasajeros`, `experiencia`, `extras_ids` y
+ *   `moneda` (EUR/USD/GBP). El importe oficial se recalcula en servidor con
+ *   `tarifas` del barco (misma lógica que propuestas: duración de la franja ×
+ *   temporada que cubre la fecha) + extras de pago de la empresa; si no hay
+ *   tarifa aplicable se mantiene `importe` como respaldo. Ese total es el que
+ *   se guarda en `reservas_externas.importe` y el que cobra el portal
+ *   (`propuestas.base_price` + `extras_price` = `total_price`).
  *
  * Los bloqueos externos confirmados se guardan con `estado = 'reservado'` y
  * `franja_id` NULL: el índice único `(barco_id, fecha, franja_id)` no choca con
@@ -398,6 +406,18 @@ export const reservaExternaWebhookSchema = z.object({
       'moneda debe ser EUR, USD o GBP'
     )
     .optional(),
+  /** 0054: pasajeros, experiencia y extras de pago para recalcular el total en servidor. */
+  pasajeros: z.coerce
+    .number()
+    .int('pasajeros debe ser un entero')
+    .min(1, 'pasajeros debe ser al menos 1')
+    .max(500, 'pasajeros no puede superar 500')
+    .optional(),
+  experiencia: z.string().trim().max(160, 'experiencia demasiado larga').optional(),
+  extras_ids: z
+    .array(z.string().regex(uuidRe, 'cada extra de extras_ids debe ser un UUID'))
+    .max(20, 'extras_ids admite como máximo 20 extras')
+    .optional(),
   /** 0050: `tbc` retiene la franja temporalmente; `confirmada` la bloquea; `cancelada` la libera. */
   estado: z.enum(['tbc', 'confirmada', 'cancelada']).optional(),
   /** 0050: vencimiento del TBC en ISO 8601 (por defecto, `config_armador.minutos_tbc`). */
@@ -426,6 +446,19 @@ export type ReservaExternaAplicada = {
   propuesta_id: string | null;
   /** 0053: URL del portal del cliente para cobrar el TBC; `null` si no hay importe/franja. */
   checkout_url: string | null;
+  /** 0054: moneda oficial del TBC (EUR/USD/GBP). */
+  moneda: 'EUR' | 'USD' | 'GBP';
+  /** 0054: importe oficial; recalculado con tarifas + extras o el `importe` de respaldo. */
+  importe: number | null;
+  /** 0054: desglose del importe oficial (tarifa base con descuento y extras de pago). */
+  importe_base: number | null;
+  importe_extras: number;
+  /** 0054: origen del importe: `tarifas` (recalculado), `importe` (respaldo) o `ninguna`. */
+  fuente_precio: 'tarifas' | 'importe' | 'ninguna';
+  /** 0054: datos de la ficha de reserva reenviados por el canal. */
+  pasajeros: number | null;
+  experiencia: string | null;
+  extras_ids: string[];
 };
 
 export type ResultadoWebhook =
@@ -465,6 +498,9 @@ export async function aplicarReservaExternaWebhook(
   const estado = entrada.estado ?? 'confirmada';
   const plataforma = entrada.plataforma?.trim() || 'Canal externo';
   const sello = new Date().toISOString();
+  const moneda = normalizarMonedaCanal(entrada.moneda);
+  const claveFranjaPrecio = pedida ?? (claves.length === 1 ? claves[0] : null);
+  const extrasIds = Array.from(new Set(entrada.extras_ids ?? []));
 
   // 0050: retención TBC. Vale `expira_el` si llega; si no, se suma
   // `config_armador.minutos_tbc` (4320 min = 72 h por defecto, Brief v1.0).
@@ -488,6 +524,29 @@ export async function aplicarReservaExternaWebhook(
     if (choque.choque) return { ok: false, error: mensajeChoque(choque.choque), estadoHttp: 409 };
   }
 
+  // 0054: total oficial en servidor antes de crear/reutilizar el TBC y la
+  // propuesta. Con tarifa aplicable (`tarifas` del barco × duración de la
+  // franja × temporada que cubre la fecha) se recalcula base con descuento +
+  // extras de pago de la empresa; sin tarifa para esa combinación se mantiene
+  // el `importe` que envía el canal como respaldo.
+  const precioCanal =
+    estado === 'cancelada'
+      ? null
+      : await calcularPrecioCanal(admin, {
+          empresaId,
+          barcoId: barco.id,
+          fecha: dias[0],
+          claveFranja: claveFranjaPrecio,
+          importeRespaldo: entrada.importe ?? null,
+          extrasIds,
+        });
+  const importeOficial = precioCanal ? precioCanal.total : importeDeRespaldo(entrada.importe);
+  const fuentePrecio = precioCanal
+    ? precioCanal.fuente
+    : importeOficial != null && importeOficial > 0
+      ? ('importe' as const)
+      : ('ninguna' as const);
+
   const { data: fila, error } = await admin
     .from('reservas_externas')
     .upsert(
@@ -505,8 +564,8 @@ export async function aplicarReservaExternaWebhook(
         hora_inicio: entrada.hora_inicio ?? null,
         hora_fin: entrada.hora_fin ?? null,
         clave_franja: pedida,
-        importe: entrada.importe ?? null,
-        moneda: normalizarMonedaCanal(entrada.moneda),
+        importe: importeOficial,
+        moneda,
         estado,
         origen: 'webhook',
         datos_origen: entrada as unknown as Json,
@@ -533,6 +592,14 @@ export async function aplicarReservaExternaWebhook(
     expira_el: expiraEl,
     propuesta_id: null as string | null,
     checkout_url: null as string | null,
+    moneda,
+    importe: importeOficial,
+    importe_base: precioCanal ? precioCanal.base : null,
+    importe_extras: precioCanal ? precioCanal.extras : 0,
+    fuente_precio: fuentePrecio,
+    pasajeros: entrada.pasajeros ?? null,
+    experiencia: entrada.experiencia?.trim() || null,
+    extras_ids: extrasIds,
   };
   const rango = dias[0] === dias[dias.length - 1] ? dias[0] : `${dias[0]} → ${dias[dias.length - 1]}`;
 
@@ -578,19 +645,21 @@ export async function aplicarReservaExternaWebhook(
   // 0053 · Checkout del TBC de canal: con franja concreta e importe > 0 se crea
   // (o reutiliza) la propuesta enlazada y se devuelve el portal del cliente
   // para que pague en línea. Sin importe o con varias franjas queda solo el TBC.
+  // 0054: el importe del portal es el total oficial recalculado en servidor.
   let checkout: { propuestaId: string; checkoutUrl: string } | null = null;
-  if (estado === 'tbc') {
-    const claveCheckout = pedida ?? (claves.length === 1 ? claves[0] : null);
-    const importeCheckout = Number(entrada.importe ?? 0);
-    if (claveCheckout && importeCheckout > 0) {
+  if (estado === 'tbc' && precioCanal) {
+    const totalCheckout = redondear2(Number(precioCanal.total ?? 0));
+    if (claveFranjaPrecio && totalCheckout > 0) {
       checkout = await prepararCheckoutTbc(admin, {
         empresaId,
         barcoId: barco.id,
         reservaExternaId: fila.id,
         fecha: dias[0],
-        claveFranja: claveCheckout,
-        importe: Math.round(importeCheckout * 100) / 100,
-        moneda: normalizarMonedaCanal(entrada.moneda),
+        claveFranja: claveFranjaPrecio,
+        importeBase: redondear2(precioCanal.base ?? totalCheckout),
+        extrasPrice: precioCanal.extras,
+        total: totalCheckout,
+        moneda,
         clienteNombre: entrada.cliente_nombre ?? null,
         clienteEmail: entrada.cliente_email ?? null,
         clienteTelefono: entrada.cliente_telefono ?? null,
@@ -646,8 +715,9 @@ async function prepararCheckoutTbc(
         .update({
           fecha: datos.fecha,
           clave_franja: datos.claveFranja,
-          base_price: datos.importe,
-          total_price: datos.importe,
+          base_price: datos.importeBase,
+          extras_price: datos.extrasPrice,
+          total_price: datos.total,
           moneda: datos.moneda,
           ...(clienteId ? { cliente_id: clienteId } : {}),
         })
@@ -665,8 +735,9 @@ async function prepararCheckoutTbc(
       barco_id: datos.barcoId,
       fecha: datos.fecha,
       clave_franja: datos.claveFranja,
-      base_price: datos.importe,
-      total_price: datos.importe,
+      base_price: datos.importeBase,
+      extras_price: datos.extrasPrice,
+      total_price: datos.total,
       moneda: datos.moneda,
       status: 'enviada',
       reserva_externa_id: datos.reservaExternaId,
@@ -676,6 +747,88 @@ async function prepararCheckoutTbc(
 
   if (error || !creada) return null;
   return { propuestaId: creada.id, checkoutUrl: urlPortalCliente(creada.id) };
+}
+
+/** Redondeo monetario a 2 decimales (evita arrastrar céntimos de coma flotante). */
+function redondear2(valor: number): number {
+  return Math.round(valor * 100) / 100;
+}
+
+/** `importe` recibido del canal normalizado a 2 decimales (`null` si no llega). */
+function importeDeRespaldo(valor: number | null | undefined): number | null {
+  if (valor == null) return null;
+  const numero = Number(valor);
+  return Number.isFinite(numero) ? redondear2(numero) : null;
+}
+
+type PrecioCanal = {
+  /** Tarifa base con descuento, o el `importe` de respaldo si no hay tarifa. */
+  base: number | null;
+  /** Suma de extras de pago seleccionados (0 si no hay tarifa o extras). */
+  extras: number;
+  /** Total oficial: `base + extras` con tarifa, o el `importe` de respaldo. */
+  total: number | null;
+  fuente: 'tarifas' | 'importe' | 'ninguna';
+};
+
+/**
+ * 0054: recálculo en servidor del importe oficial de una reserva de canal.
+ * - Con tarifa aplicable (`tarifas` del barco cuya `duracion_horas` coincide
+ *   con la franja y cuya temporada cubre la fecha, igual que en propuestas) el
+ *   total es `calculateFinalPrice(tarifa) + extras` de pago seleccionados.
+ * - Sin tarifa para esa combinación se mantiene `importe` como respaldo.
+ * - Los extras solo cuentan si son de la empresa del canal, están activos y no
+ *   son gratuitos; los demás se ignoran.
+ */
+async function calcularPrecioCanal(
+  admin: Admin,
+  datos: {
+    empresaId: string;
+    barcoId: string;
+    fecha: string;
+    claveFranja: string | null;
+    importeRespaldo: number | null;
+    extrasIds: string[];
+  }
+): Promise<PrecioCanal> {
+  const respaldo = importeDeRespaldo(datos.importeRespaldo);
+  const sinTarifa = (): PrecioCanal => ({
+    base: respaldo,
+    extras: 0,
+    total: respaldo,
+    fuente: respaldo != null && respaldo > 0 ? 'importe' : 'ninguna',
+  });
+
+  if (!datos.claveFranja) return sinTarifa();
+
+  const { data: tarifas } = await admin
+    .from('tarifas')
+    .select('id, barco_id, temporada_id, duracion_horas, price, discount_pct, temporadas (name, start_date, end_date)')
+    .eq('barco_id', datos.barcoId);
+
+  const tarifa = findApplicableRate(
+    (tarifas ?? []) as unknown as Rate[],
+    datos.barcoId,
+    datos.fecha,
+    datos.claveFranja
+  );
+  if (!tarifa) return sinTarifa();
+
+  const base = redondear2(calculateFinalPrice(Number(tarifa.price), Number(tarifa.discount_pct ?? 0)));
+
+  let extras = 0;
+  if (datos.extrasIds.length > 0) {
+    const { data: filas } = await admin
+      .from('extras')
+      .select('id, price')
+      .in('id', datos.extrasIds)
+      .eq('empresa_proveedora_id', datos.empresaId)
+      .eq('is_active', true)
+      .eq('es_gratuito', false);
+    extras = redondear2((filas ?? []).reduce((suma, extra) => suma + Number(extra.price ?? 0), 0));
+  }
+
+  return { base, extras, total: redondear2(base + extras), fuente: 'tarifas' };
 }
 
 /** 0053: normaliza la moneda del canal a EUR/USD/GBP (desconocida ⇒ EUR). */
@@ -690,7 +843,12 @@ type DatosCheckoutCanal = {
   reservaExternaId: string;
   fecha: string;
   claveFranja: string;
-  importe: number;
+  /** 0054: tarifa base con descuento (sin extras). */
+  importeBase: number;
+  /** 0054: extras de pago sumados al total. */
+  extrasPrice: number;
+  /** 0054: total oficial que se cobra en el portal del cliente. */
+  total: number;
   moneda: 'EUR' | 'USD' | 'GBP';
   clienteNombre: string | null;
   clienteEmail: string | null;

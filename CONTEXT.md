@@ -59,11 +59,13 @@ tarea.
   saldo cobrado en efectivo/TPV (`cobrar_saldo_manual`).
 - **Canales externos**: API keys (`canales_api_keys`), feeds iCal
   (`canales_feeds_ical`), webhook `POST /api/canales/reservas` con estados
-  `confirmada | tbc | cancelada` y `expira_el`, sincronizador
-  `utils/canales-sincronizacion.ts`, widget embebible
-  `/embed/disponibilidad` (ámbito «Toda la flota», `lang=es|en`). Las agencias
-  VIP (`nivel_agente = 'vip'`) ven `/dashboard/canales`, gestionan sus API keys y
-  su widget es white-label; feeds, tokens y webhook siguen siendo del armador.
+  `confirmada | tbc | cancelada`, `expira_el`, moneda y recálculo en servidor
+  de tarifas + extras, sincronizador `utils/canales-sincronizacion.ts`, widget
+  embebible `/embed/disponibilidad` (ámbito «Toda la flota», `lang=es|en`) y
+  `GET /api/canales/flota` con la ficha completa de reserva por barco. Las
+  agencias VIP (`nivel_agente = 'vip'`) ven `/dashboard/canales`, gestionan sus
+  API keys y su widget es white-label; feeds, tokens y webhook siguen siendo del
+  armador.
 - **Visibilidad global de flota (migración `0049`)**: el armador ve clientes,
   propuestas y reservas de toda su flota (modo flota, clientes en solo lectura)
   con pastilla de origen (`OrigenFlotaBadge`) y filtros Activas/Todas.
@@ -184,6 +186,35 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0054 — Catálogo completo de reservas en flota y recálculo de precio
+  en servidor — 2026-12-23** (vigente, sin migración):
+  - `GET /api/canales/flota` (`app/api/canales/flota/route.ts`): por cada barco
+    activo devuelve `id`, `nombre`, `capacidad`, `modalidad_tarifa`, `imagenes`
+    (alias `fotos`), `ficha_extendida` (normalizada con Zod;
+    `normalizarFichaExtendida`), `experiencias`, `tramos_2027` (tramos activos de
+    `temporada_tramos` temporada 2027 con sus franjas de
+    `temporada_tramos_franjas`), `tarifas` (con `id` y `precio_final`),
+    `incluidos_gratis` (alias `incluidos_gratuitos`, de `barco_incluidos ->
+    extras`), `extras_pago` (extras activos de pago de la empresa) y
+    `disponibilidad` (`desde`, `hasta`, `ocupados`, `tbc` vigentes e `ical_url`).
+    Query params `desde`/`hasta` (AAAA-MM-DD, por defecto hoy..+30 días, máx.
+    366) validados con 400; `obtenerOcupaciones` acepta rango opcional. Nunca
+    expone `seguro_privado` ni datos de clientes.
+  - `POST /api/canales/reservas` / `utils/canales-sincronizacion.ts`: el esquema
+    acepta `pasajeros`, `experiencia` y `extras_ids` (UUID, máx. 20) junto a
+    `moneda`. `calcularPrecioCanal` recalcula el total oficial antes de crear o
+    reutilizar el TBC y la propuesta: tarifa aplicable con `findApplicableRate`
+    (duración de la franja × temporada) + `calculateFinalPrice` + extras de pago
+    activos de la empresa; sin tarifa se mantiene `importe` como respaldo. El
+    total se guarda en `reservas_externas.importe` y la propuesta lleva
+    `base_price` + `extras_price` = `total_price`; la respuesta añade `moneda`,
+    `importe`, `importe_base`, `importe_extras`, `fuente_precio`, `pasajeros`,
+    `experiencia` y `extras_ids`. `pasajeros`/`experiencia`/`extras_ids` quedan
+    en `datos_origen`.
+  - Textos: guía de `/dashboard/canales` y pasos `guia-webhook` y
+    `guia-conexion` de `utils/tutoriales-seccion.ts` actualizados (ES/EN).
+    Gate: `TSC_EXIT=0`, `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`
+    (2026-12-23).
 - **Bloque 0053 — Multimoneda EUR/USD/GBP, checkout del TBC de canal, QR
   inmediato en alta manual y finanzas por año — 2026-12-22** (vigente):
   - `0053_multimoneda_qr_manual_analiticas.sql`: `propuestas.moneda` y
@@ -277,6 +308,11 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0054 en vivo**: probar `GET /api/canales/flota?desde=…&hasta=…` con API key
+  real (ficha extendida, experiencias, tramos 2027, incluidos, extras de pago y
+  disponibilidad) y `POST /api/canales/reservas` con `pasajeros`, `experiencia`
+  y `extras_ids` → total recalculado desde tarifas + extras y `checkout_url` con
+  el importe oficial.
 - **0053 en vivo**: aplicar `0053_multimoneda_qr_manual_analiticas.sql` en
   Supabase y probar: webhook `tbc` con `clave_franja` + `importe` → respuesta con
   `checkout_url` → pago en `/client/[id]` con moneda USD/GBP; alta manual 2027

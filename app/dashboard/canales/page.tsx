@@ -890,7 +890,7 @@ export default function CanalesPage() {
         <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">
           <li><strong className="text-lux-ink">Click&Boat:</strong> crea una API key arriba, pásasela a su equipo de conectividad y comparte la URL <code className="rounded bg-slate-100 px-1">.ics</code> de cada barco como calendario de disponibilidad.</li>
           <li><strong className="text-lux-ink">Viator:</strong> crea otra API key (o reutiliza una) y entrega el endpoint <code className="rounded bg-slate-100 px-1">{urlFlota}</code> con la clave en <code className="rounded bg-slate-100 px-1">Authorization: Bearer</code> o <code className="rounded bg-slate-100 px-1">x-api-key</code>.</li>
-          <li>La flota se lee en tiempo real (barcos activos, descripciones, fotos, modalidad de tarifa, incluidos gratuitos y tarifas), y las ocupaciones salen de tus reservas confirmadas/en curso y TBC vigentes.</li>
+          <li>La flota se lee en tiempo real con la ficha completa de cada barco: fotos, ficha técnica extendida, experiencias, modalidad de tarifa, horarios por tramos 2027, tarifas con precio final, incluidos gratuitos, extras de pago y disponibilidad (ocupados y TBC vigentes) en el rango <code className="rounded bg-slate-100 px-1">desde</code>–<code className="rounded bg-slate-100 px-1">hasta</code> que pidas. Nunca se exponen el seguro privado ni datos de clientes.</li>
           <li>Si una URL se filtra, <strong className="text-lux-ink">regenera el token</strong>; si una clave se compromete, <strong className="text-lux-ink">revócala</strong> y crea una nueva.</li>
         </ol>
       </section>
