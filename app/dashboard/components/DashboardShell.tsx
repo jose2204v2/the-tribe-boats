@@ -492,6 +492,24 @@ function DashboardShellInterno({
             >
               <Menu size={22} />
             </button>
+            {/* Marca oficial también en la cabecera: white-label VIP si la agencia
+                tiene logo propio (misma regla que el lateral) y THE TRIBE si no. */}
+            {marcaLogoUrl && !marcaLogoRoto ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={marcaLogoUrl}
+                alt={empresaActiva?.empresaNombre ?? "THE TRIBE"}
+                onError={() => setMarcaLogoRoto(true)}
+                className="h-7 w-auto max-w-[96px] shrink-0 rounded-md object-contain md:h-8 md:max-w-[120px]"
+              />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src="/brand/tribe-logo-soft-black.svg"
+                alt="THE TRIBE"
+                className="h-7 w-auto max-w-[96px] shrink-0 object-contain md:h-8 md:max-w-[120px]"
+              />
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="truncate font-display text-base font-semibold tracking-tight text-lux-ink md:text-lg">

@@ -138,9 +138,9 @@ export default function LoginPage() {
           >
         <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-lux-turquoise via-lux-champagne to-transparent" />
 
-        {/* Marca compacta: visible en móvil, donde el panel marino está oculto.
-            La tarjeta es clara, así que el wordmark va en su versión soft black. */}
-        <div className="mb-6 flex flex-col gap-1.5 lg:hidden">
+        {/* Marca oficial THE TRIBE: wordmark soft black visible en la tarjeta
+            en todos los tamaños; refuerza la marca junto al panel marino. */}
+        <div className="mb-6 flex flex-col gap-1.5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/brand/tribe-logo-soft-black.svg"
