@@ -41,11 +41,17 @@ const json = (cuerpo: unknown, estado = 200) =>
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 
-/** ¿Puede usar el importador? Armador o administrador de plataforma. */
+/**
+ * ¿Puede usar el importador? Administrador de plataforma o cualquier miembro
+ * activo (`membresias`) de una empresa armadora.
+ */
 function puedeImportar(contexto: ContextoSesion): boolean {
   if (contexto.esAdminPlataforma) return true;
   if (esModoFlotaGlobal(contexto)) return true;
-  return tieneTipo(contexto.empresaActiva, 'armador');
+  if (tieneTipo(contexto.empresaActiva, 'armador')) return true;
+  return contexto.membresias.some(
+    (membresia) => membresia.activo && tieneTipo(membresia, 'armador')
+  );
 }
 
 export async function POST(req: Request): Promise<Response> {
@@ -53,7 +59,10 @@ export async function POST(req: Request): Promise<Response> {
   if (!contexto) return json({ error: 'Sesión no válida.' }, 401);
   if (!puedeImportar(contexto)) {
     return json(
-      { error: 'Solo un armador o un administrador puede importar reservas históricas.' },
+      {
+        error:
+          'Solo un administrador o un miembro activo de la empresa armadora puede importar reservas históricas.',
+      },
       403
     );
   }

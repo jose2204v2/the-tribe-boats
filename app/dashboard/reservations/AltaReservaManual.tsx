@@ -7,11 +7,17 @@ import { CalendarPlus, Loader2, X } from "lucide-react";
 import { createClient } from "@/utils/client";
 import { crearReservaManual } from "@/app/actions/reservas-historicas";
 import { consultarFranjasDisponibles } from "@/app/actions/franjas";
-import type { FranjaHoraria } from "@/utils/franjas";
+import { ordenarFranjasPorHora, type FranjaHoraria } from "@/utils/franjas";
 
 /**
- * Alta manual de reservas vivas (temporada 2027 en adelante) para armador y
- * administrador (migración `0051`).
+ * Alta manual de reservas vivas (temporada 2027 en adelante) para el
+ * administrador de plataforma y cualquier miembro activo de la empresa armadora
+ * dueña del barco (migración `0051`).
+ *
+ * Al elegir barco y fecha se cargan las franjas oficiales del tramo de
+ * temporada vigente (`temporada_tramos` / `temporada_tramos_franjas`) vía
+ * `consultarFranjasDisponibles`; solo si la fecha cae fuera de todo tramo se
+ * usa el catálogo general del barco.
  *
  * La validación de negocio vive en `crearReservaManual`: permiso, fecha de hoy
  * o futura, franja del catálogo vigente del barco, cliente existente o alta,
@@ -159,7 +165,10 @@ export default function AltaReservaManual({
     };
   }, [abierto, barcoId, fecha]);
 
-  const franjasMostradas = barcoId === "" || fecha === "" ? [] : franjas;
+  const franjasMostradas = barcoId === "" || fecha === "" ? [] : ordenarFranjasPorHora(franjas);
+  /** Las franjas del tramo de temporada (0043) llegan con id `tramo-…`. */
+  const franjasDelTramo =
+    franjasMostradas.length > 0 && franjasMostradas.every((franja) => franja.id.startsWith("tramo-"));
 
   const crear = async () => {
     setError(null);
@@ -227,7 +236,8 @@ export default function AltaReservaManual({
             <h2 className="text-xl font-bold tracking-tight text-white">Nueva reserva manual</h2>
             <p className="mt-1 text-sm text-slate-400">
               Alta directa para 2027 en adelante: bloquea la franja en el calendario sin pasar por
-              propuesta ni pago online.
+              propuesta ni pago online. Las franjas salen del tramo de temporada vigente para la
+              fecha elegida.
             </p>
           </div>
           <button
@@ -252,6 +262,7 @@ export default function AltaReservaManual({
                 onChange={(evento) => {
                   setBarcoId(evento.target.value);
                   setClaveFranja("");
+                  setFranjas([]);
                 }}
                 disabled={cargandoCatalogos}
                 className={CLASE_INPUT}
@@ -276,6 +287,7 @@ export default function AltaReservaManual({
                 onChange={(evento) => {
                   setFecha(evento.target.value);
                   setClaveFranja("");
+                  setFranjas([]);
                 }}
                 className={CLASE_INPUT}
               />
@@ -309,6 +321,11 @@ export default function AltaReservaManual({
                 </option>
               ))}
             </select>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {franjasDelTramo
+                ? "Horario oficial del tramo de temporada vigente para esa fecha."
+                : "Si la fecha cae fuera de todo tramo de temporada, se usa el catálogo general de franjas del barco."}
+            </p>
           </div>
 
           <div className="rounded-xl border border-white/10 bg-white/5 p-4">

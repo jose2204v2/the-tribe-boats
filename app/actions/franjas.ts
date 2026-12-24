@@ -268,9 +268,12 @@ export async function eliminarFranja(
 }
 
 /**
- * Franjas disponibles para un barco: las de su armador más el catálogo de
- * plataforma. Bajo RLS el armador ve las suyas y la agencia con acuerdo ve las
- * del armador (migración `0019`); para un barco sin acceso devuelve error.
+ * Franjas disponibles para un barco: si la fecha cae dentro de un tramo de
+ * temporada activo (2027, `temporada_tramos` / `temporada_tramos_franjas`) se
+ * devuelven las franjas oficiales de ese tramo; si no, las del armador dueño
+ * del barco (`barcos.empresa_id`) más el catálogo de plataforma. Bajo RLS el
+ * armador ve las suyas y la agencia con acuerdo ve las del armador (migración
+ * `0019`); para un barco sin acceso devuelve error.
  */
 export async function consultarFranjasDisponibles(
   input: z.input<typeof consultarFranjasSchema>
@@ -305,9 +308,12 @@ export async function consultarFranjasDisponibles(
   const propias = filas.filter((franja) => franja.empresaId === barco.empresa_id);
   const catalogo = filas.filter((franja) => franja.empresaId === null);
 
-  // Sin franjas propias y con fecha dentro de un tramo de temporada manda el
-  // horario del tramo (0043); si no hay tramo vigente, el catálogo de plataforma.
-  if (propias.length === 0 && fecha) {
+  // 0043/0049 · Si la fecha cae dentro de un tramo de temporada activo con
+  // franjas (2027), el horario oficial del tramo manda sobre las franjas
+  // propias del armador y sobre el catálogo general de 6 franjas; así el alta
+  // manual, las propuestas y el calendario usan las mismas claves. Sin tramo
+  // vigente se devuelven las propias del barco más el catálogo de plataforma.
+  if (fecha) {
     const tramos = await listarTramosTemporada({ temporada: Number(fecha.slice(0, 4)) });
     if (tramos.ok) {
       const vigente = tramoVigente(tramos.data, fecha);

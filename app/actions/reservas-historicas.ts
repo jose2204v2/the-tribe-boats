@@ -36,10 +36,14 @@ import {
  *   tiene políticas de lectura; la escritura es server-side tras validar
  *   permiso, barco y franja libre).
  *
- * Gate común: administrador de plataforma o armador (`puedeGestionarFlota`).
- * Las altas de `clientes` van con `createAdminClient()` porque la RLS solo
- * permite insertar a la agencia dueña del cliente; el resto de lecturas y la
- * escritura de reservas usan el cliente de sesión (RLS como última barrera).
+ * Gate común: administrador de plataforma o cualquier miembro activo
+ * (`membresias`) de la empresa armadora dueña del barco, que debe ser además la
+ * empresa activa de la sesión (`barcos.empresa_id === contexto.empresaActivaId`).
+ * Las altas de `clientes` y la escritura de `reservas` van con
+ * `createAdminClient()` (service role) tras validar el permiso en servidor: la
+ * RLS de `clientes` solo deja insertar a la agencia dueña y el alta de reservas
+ * desde un JWT de usuario podía fallar con `42501` (trigger del checklist). El
+ * resto de lecturas usan el cliente de sesión (RLS como barrera).
  */
 
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -134,11 +138,39 @@ const textoONull = (valor: string) => {
   return limpio === '' ? null : limpio;
 };
 
-/** ¿Puede usar el importador y el alta manual? Armador o administrador. */
+/** ¿La sesión tiene una membresía activa en la empresa indicada? */
+function esMiembroActivoDe(contexto: ContextoSesion, empresaId: string | null): boolean {
+  if (!empresaId) return false;
+  return contexto.membresias.some(
+    (membresia) => membresia.activo && membresia.empresaId === empresaId
+  );
+}
+
+/**
+ * ¿Puede usar el importador y el alta manual? Administrador de plataforma o
+ * cualquier miembro activo (`membresias`) de una empresa armadora; el barco
+ * concreto se valida después con `puedeEscribirEnBarco`.
+ */
 function puedeGestionarFlota(contexto: ContextoSesion): boolean {
   if (contexto.esAdminPlataforma) return true;
   if (esModoFlotaGlobal(contexto)) return true;
-  return tieneTipo(contexto.empresaActiva, 'armador');
+  if (tieneTipo(contexto.empresaActiva, 'armador')) return true;
+  return contexto.membresias.some(
+    (membresia) => membresia.activo && tieneTipo(membresia, 'armador')
+  );
+}
+
+/**
+ * Gate de escritura sobre un barco concreto: administrador de plataforma o
+ * miembro activo de la empresa dueña del barco, que debe ser la empresa activa
+ * de la sesión (`barcos.empresa_id === contexto.empresaActivaId`).
+ */
+function puedeEscribirEnBarco(contexto: ContextoSesion, empresaBarco: string | null): boolean {
+  if (contexto.esAdminPlataforma) return true;
+  const empresaActivaId = contexto.empresaActivaId;
+  if (!empresaActivaId || !empresaBarco) return false;
+  if (empresaBarco !== empresaActivaId) return false;
+  return esMiembroActivoDe(contexto, empresaBarco);
 }
 
 /** Traduce los errores de Postgres al crear reservas a mensajes de negocio. */
@@ -326,7 +358,8 @@ export async function importarReservasHistoricas(
   if (!puedeGestionarFlota(contexto)) {
     return {
       ok: false,
-      error: 'Solo un armador o un administrador puede importar reservas históricas.',
+      error:
+        'Solo un administrador o un miembro activo de la empresa armadora puede importar reservas históricas.',
     };
   }
 
@@ -339,9 +372,14 @@ export async function importarReservasHistoricas(
   }
 
   const supabase = await createClient();
-  const { data: barcosData, error: barcosError } = await supabase.from('barcos').select('id');
+  const admin = createAdminClient();
+  const { data: barcosData, error: barcosError } = await supabase
+    .from('barcos')
+    .select('id, empresa_id');
   if (barcosError) return { ok: false, error: 'No se ha podido cargar la flota.' };
-  const barcosVisibles = new Set((barcosData ?? []).map((barco) => barco.id));
+  const empresasPorBarco = new Map<string, string | null>(
+    (barcosData ?? []).map((barco) => [barco.id, barco.empresa_id])
+  );
 
   const errores: string[] = [];
   const revisadas: Array<{ fila: FilaImportada; total: number }> = [];
@@ -359,8 +397,12 @@ export async function importarReservasHistoricas(
       errores.push(`${etiqueta}: elige el barco.`);
       return;
     }
-    if (!barcosVisibles.has(fila.barcoId)) {
+    if (!empresasPorBarco.has(fila.barcoId)) {
       errores.push(`${etiqueta}: ese barco no está en tu flota.`);
+      return;
+    }
+    if (!puedeEscribirEnBarco(contexto, empresasPorBarco.get(fila.barcoId) ?? null)) {
+      errores.push(`${etiqueta}: solo puedes importar reservas de los barcos de tu empresa activa.`);
       return;
     }
     if (fila.claveFranja === '') {
@@ -383,7 +425,6 @@ export async function importarReservasHistoricas(
     return { ok: false, error: resumenErrores(errores, 'No hay filas válidas que importar.') };
   }
 
-  const admin = createAdminClient();
   const empresaId = contexto.empresaActiva?.empresaId ?? null;
   const mapas = await cargarMapasClientes(supabase);
   let clientesCreados = 0;
@@ -392,7 +433,8 @@ export async function importarReservasHistoricas(
   const hash = parsed.data.hash.toLowerCase();
 
   // Idempotencia: lo que ya entró con este mismo archivo no se vuelve a crear.
-  const { data: yaImportadas, error: yaError } = await supabase
+  // Se lee con service role para que el filtro no dependa de la RLS del usuario.
+  const { data: yaImportadas, error: yaError } = await admin
     .from('reservas')
     .select('barco_id, fecha, clave_franja')
     .eq('archivo_origen_hash', hash);
@@ -470,7 +512,9 @@ export async function importarReservasHistoricas(
     return { ok: false, error: resumenErrores(errores, 'No se ha podido preparar ninguna reserva.') };
   }
 
-  const { data: insertadas, error: insertError } = await supabase
+  // Escritura con service role tras validar permiso, barco y filas: evita el
+  // `42501` que devuelve el alta desde un JWT de usuario.
+  const { data: insertadas, error: insertError } = await admin
     .from('reservas')
     .insert(filasReserva)
     .select('id');
@@ -548,7 +592,10 @@ export async function crearReservaManual(
   const contexto = await obtenerContextoSesion();
   if (!contexto) return { ok: false, error: 'Sesión no válida.' };
   if (!puedeGestionarFlota(contexto)) {
-    return { ok: false, error: 'Solo un armador o un administrador puede crear reservas manuales.' };
+    return {
+      ok: false,
+      error: 'Solo un administrador o un miembro activo de la empresa armadora puede crear reservas manuales.',
+    };
   }
 
   const gate = limitar(`reservas-manual:${contexto.usuarioId}`, 30, 60_000);
@@ -580,6 +627,9 @@ export async function crearReservaManual(
   if (!barco) return { ok: false, error: 'No tienes acceso a ese barco.' };
   if (!contexto.esAdminPlataforma && barco.empresa_id !== empresaId) {
     return { ok: false, error: 'Solo puedes crear reservas en los barcos de tu empresa activa.' };
+  }
+  if (!puedeEscribirEnBarco(contexto, barco.empresa_id)) {
+    return { ok: false, error: 'No tienes permiso para escribir reservas en esa flota.' };
   }
 
   // 2 · Franja: tiene que salir del catálogo vigente del barco para esa fecha.
@@ -621,8 +671,9 @@ export async function crearReservaManual(
   const clienteFinal = clienteId;
   if (!clienteFinal) return { ok: false, error: 'No se ha podido resolver el cliente.' };
 
-  // 4 · Choque con una reserva viva (mismo barco, fecha y franja).
-  const { data: choques, error: choquesError } = await supabase
+  // 4 · Choque con una reserva viva (mismo barco, fecha y franja). Se comprueba
+  // con service role para que la RLS del usuario no oculte reservas de agencia.
+  const { data: choques, error: choquesError } = await admin
     .from('reservas')
     .select('id')
     .eq('barco_id', datos.barcoId)
@@ -678,8 +729,10 @@ export async function crearReservaManual(
     if (inError) return { ok: false, error: inError.message };
   }
 
-  // 7 · Reserva viva. Si falla, se libera la franja que acabamos de bloquear.
-  const { data: reserva, error: reservaError } = await supabase
+  // 7 · Reserva viva con service role (permiso y barco ya validados): el alta
+  // desde un JWT de usuario podía fallar con `42501`. Si falla, se libera la
+  // franja que acabamos de bloquear.
+  const { data: reserva, error: reservaError } = await admin
     .from('reservas')
     .insert({
       proposal_id: null,

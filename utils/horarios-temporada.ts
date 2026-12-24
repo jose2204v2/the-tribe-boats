@@ -6,8 +6,8 @@ import { claveFranja, normalizarHora, type FranjaHoraria } from '@/utils/franjas
  * Cada tramo cubre un rango de fechas (`desde`–`hasta`) y define sus propias
  * franjas de salida, separadas en `half` (media jornada) y `full` (jornada
  * completa). El editor vive en `/dashboard/config` (solo admin de plataforma)
- * y `consultarFranjasDisponibles({ barcoId, fecha })` usa el tramo vigente como
- * respaldo cuando el armador aún no ha definido franjas propias.
+ * y `consultarFranjasDisponibles({ barcoId, fecha })` devuelve las franjas del
+ * tramo vigente como horario oficial cuando la fecha cae dentro de él.
  *
  * Vive fuera de `app/actions/franjas.ts` porque un módulo `"use server"` solo
  * puede exportar funciones asíncronas.

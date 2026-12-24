@@ -215,6 +215,32 @@ tarea.
     `guia-conexion` de `utils/tutoriales-seccion.ts` actualizados (ES/EN).
     Gate: `TSC_EXIT=0`, `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`
     (2026-12-23).
+- **Bloque 0055 — Permiso de armador en alta manual/importación y franjas
+  oficiales del tramo 2027 — 2026-12-23** (vigente, sin migración):
+  - `app/actions/reservas-historicas.ts`: el gate de escritura pasa a ser
+    administrador de plataforma o cualquier **miembro activo** (`membresias`)
+    de la empresa armadora dueña del barco, que debe ser la empresa activa de
+    la sesión (`barcos.empresa_id === contexto.empresaActivaId`); helpers
+    `esMiembroActivoDe` y `puedeEscribirEnBarco`. El INSERT en `reservas` (alta
+    manual e importación histórica), la comprobación de choques y la lectura de
+    idempotencia del importador van con `createAdminClient()` (service role)
+    tras validar el permiso: desaparece el `42501` («No tienes permiso para
+    escribir reservas en esa flota.») que devolvía el alta con el JWT del
+    usuario. `app/api/reservas/extraer-pdf/route.ts` aplica el mismo criterio
+    ampliado en `puedeImportar`.
+  - `app/actions/franjas.ts` · `consultarFranjasDisponibles({ barcoId, fecha })`:
+    si la fecha cae dentro de un tramo activo de `temporada_tramos` /
+    `temporada_tramos_franjas`, devuelve las franjas oficiales del tramo (con
+    preferencia sobre las franjas propias del barco y el catálogo general de 6
+    franjas); sin tramo vigente mantiene propias + catálogo. Alinea alta
+    manual, propuestas y calendario en las mismas claves.
+  - `app/dashboard/reservations/AltaReservaManual.tsx`: recarga las franjas al
+    cambiar barco o fecha (limpiando la selección), las ordena por hora y avisa
+    cuando son las del tramo oficial; textos del modal y de
+    `utils/tutoriales-seccion.ts` (`abrir-importador`, `abrir-alta-manual`,
+    `alta-manual`) actualizados ES/EN.
+  - Gate: `TSC_EXIT=0`, `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`
+    (2026-12-23).
 - **Bloque 0053 — Multimoneda EUR/USD/GBP, checkout del TBC de canal, QR
   inmediato en alta manual y finanzas por año — 2026-12-22** (vigente):
   - `0053_multimoneda_qr_manual_analiticas.sql`: `propuestas.moneda` y
