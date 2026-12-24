@@ -1,0 +1,8 @@
+﻿44: * `createAdminClient()` (service role): la RLS de `clientes` solo deja insertar
+144: function esMiembroActivoDe(contexto: ContextoSesion, empresaId: string | null): boolean {
+171: function puedeEscribirEnBarco(contexto: ContextoSesion, empresaBarco: string | null): boolean {
+176: return esMiembroActivoDe(contexto, empresaBarco);
+377: const admin = createAdminClient();
+408: if (!puedeEscribirEnBarco(contexto, empresasPorBarco.get(fila.barcoId) ?? null)) {
+622: const admin = createAdminClient();
+635: if (!puedeEscribirEnBarco(contexto, barco.empresa_id)) {

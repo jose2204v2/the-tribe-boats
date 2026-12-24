@@ -186,6 +186,38 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0056 — Alta manual e importación con service role de punta a punta y
+  gate de armador sin depender de la empresa activa — 2026-12-23**
+  (vigente; migración `0054` aplicada en Supabase):
+  - **Causa raíz del `42501` que seguía viendo Marc**: `public.reservas` tiene
+    el trigger `trg_checklist_sync_reserva` → `private.fn_sync_checklist_reserva()`
+    (NO `SECURITY DEFINER`), que llama dentro a
+    `private.sincronizar_checklist_reserva(NEW.id)`. `service_role` no tenía
+    `USAGE` sobre el esquema `private` (solo `authenticated`), así que el INSERT
+    con `createAdminClient()` fallaba con `42501` («permission denied for schema
+    private») y `mensajeReserva` lo traducía a «No tienes permiso para escribir
+    reservas en esa flota.».
+  - `supabase/migrations/0054_private_service_role_grants.sql` (aplicada por MCP
+    como `private_service_role_grants`): `GRANT USAGE ON SCHEMA private TO
+    service_role` + `GRANT EXECUTE` en `private.fn_sync_checklist_reserva()`,
+    `private.fn_movimiento_historial()` y `public.fn_registrar_auditoria()`.
+    Verificado en vivo con un INSERT de prueba como `service_role` en `reservas`
+    (`es_historica = false`) en transacción con `ROLLBACK`: sin `42501`.
+  - `app/actions/reservas-historicas.ts`: ya **no** usa `createClient()`; el
+    flujo completo (lectura de `barcos`, `clientes` lectura y alta,
+    `cargarMapasClientes`, choques, `disponibilidad`, `reservas`,
+    `reserva_contratos` y rollbacks) va con `createAdminClient()` tras el gate.
+    `puedeEscribirEnBarco` = admin de plataforma o **cualquier miembro activo de
+    la empresa dueña del barco** (`esMiembroActivoDe(contexto,
+    barco.empresa_id)`), sin exigir `barcos.empresa_id === empresaActivaId`
+    (barco sin empresa dueña: solo admin o armador en modo flota global);
+    `puedeGestionarFlota` admite a cualquier miembro activo. Se elimina el
+    bloqueo «Solo puedes crear reservas en los barcos de tu empresa activa» y el
+    cliente nuevo se cuelga de `barcos.empresa_id` (fallback `empresaActivaId`).
+    Mensaje de importación: «no tienes permiso para importar reservas en ese
+    barco».
+  - Gate: `TSC_EXIT=0`, `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`
+    (2026-12-23 22:03:44).
 - **Bloque 0054 — Catálogo completo de reservas en flota y recálculo de precio
   en servidor — 2026-12-23** (vigente, sin migración):
   - `GET /api/canales/flota` (`app/api/canales/flota/route.ts`): por cada barco
@@ -334,6 +366,12 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0056 en vivo (alta manual Marc)**: entrar como `marc.armador@boatingibiza.test`
+  (puesto `coordinador` + membresía armadora) y guardar un alta manual con fecha
+  dentro de un tramo 2027 y una importación histórica; confirmar que el
+  desplegable ofrece las franjas oficiales del tramo y que ya no aparece «No
+  tienes permiso para escribir reservas en esa flota.» (la migración `0054` ya
+  está aplicada en el proyecto `the-tribe`).
 - **0054 en vivo**: probar `GET /api/canales/flota?desde=…&hasta=…` con API key
   real (ficha extendida, experiencias, tramos 2027, incluidos, extras de pago y
   disponibilidad) y `POST /api/canales/reservas` con `pasajeros`, `experiencia`

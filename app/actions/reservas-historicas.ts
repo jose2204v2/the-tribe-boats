@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { createClient } from '@/utils/server';
 import { createAdminClient } from '@/utils/supabase-admin';
 import { obtenerContextoSesion } from '@/app/actions/sesion';
 import { consultarFranjasDisponibles } from '@/app/actions/franjas';
@@ -37,13 +36,16 @@ import {
  *   permiso, barco y franja libre).
  *
  * Gate común: administrador de plataforma o cualquier miembro activo
- * (`membresias`) de la empresa armadora dueña del barco, que debe ser además la
- * empresa activa de la sesión (`barcos.empresa_id === contexto.empresaActivaId`).
- * Las altas de `clientes` y la escritura de `reservas` van con
- * `createAdminClient()` (service role) tras validar el permiso en servidor: la
- * RLS de `clientes` solo deja insertar a la agencia dueña y el alta de reservas
- * desde un JWT de usuario podía fallar con `42501` (trigger del checklist). El
- * resto de lecturas usan el cliente de sesión (RLS como barrera).
+ * (`membresias`) de la empresa armadora dueña del barco
+ * (`barcos.empresa_id`), aunque no sea la empresa activa de la sesión.
+ * Una vez superado el gate por barco (y el de flota de la acción), **todo** el
+ * flujo —lecturas de `barcos`/`clientes`, altas de `clientes`, choques,
+ * `disponibilidad`, `reservas`, `reserva_contratos` y rollbacks— se ejecuta con
+ * `createAdminClient()` (service role): la RLS de `clientes` solo deja insertar
+ * a la agencia dueña y el alta de reservas con un JWT de usuario fallaba con
+ * `42501` en el trigger del checklist (`private.fn_sync_checklist_reserva`,
+ * migración `0055`). El gate de permisos se hace siempre en servidor antes de
+ * tocar la service role.
  */
 
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,29 +149,30 @@ function esMiembroActivoDe(contexto: ContextoSesion, empresaId: string | null): 
 }
 
 /**
- * ¿Puede usar el importador y el alta manual? Administrador de plataforma o
- * cualquier miembro activo (`membresias`) de una empresa armadora; el barco
- * concreto se valida después con `puedeEscribirEnBarco`.
+ * ¿Puede usar el importador y el alta manual? Administrador de plataforma,
+ * modo flota global (armador puro) o cualquier miembro activo (`membresias`);
+ * el barco concreto se valida después con `puedeEscribirEnBarco`.
  */
 function puedeGestionarFlota(contexto: ContextoSesion): boolean {
   if (contexto.esAdminPlataforma) return true;
   if (esModoFlotaGlobal(contexto)) return true;
   if (tieneTipo(contexto.empresaActiva, 'armador')) return true;
-  return contexto.membresias.some(
-    (membresia) => membresia.activo && tieneTipo(membresia, 'armador')
-  );
+  return contexto.membresias.some((membresia) => membresia.activo);
 }
 
 /**
  * Gate de escritura sobre un barco concreto: administrador de plataforma o
- * miembro activo de la empresa dueña del barco, que debe ser la empresa activa
- * de la sesión (`barcos.empresa_id === contexto.empresaActivaId`).
+ * cualquier miembro activo de la empresa dueña del barco
+ * (`barcos.empresa_id`), aunque esa empresa no sea la empresa activa de la
+ * sesión (p. ej. un usuario con agencia activa y membresía activa en la
+ * armadora). Un barco sin empresa dueña solo lo puede escribir un admin o un
+ * armador en modo flota global.
  */
 function puedeEscribirEnBarco(contexto: ContextoSesion, empresaBarco: string | null): boolean {
   if (contexto.esAdminPlataforma) return true;
-  const empresaActivaId = contexto.empresaActivaId;
-  if (!empresaActivaId || !empresaBarco) return false;
-  if (empresaBarco !== empresaActivaId) return false;
+  if (!empresaBarco) {
+    return esModoFlotaGlobal(contexto) || tieneTipo(contexto.empresaActiva, 'armador');
+  }
   return esMiembroActivoDe(contexto, empresaBarco);
 }
 
@@ -200,7 +203,6 @@ function notasMigracion(fila: FilaImportada): string | null {
  * Clientes: reutilizar por email / teléfono / nombre y dar de alta si es nuevo
  * ============================================================================= */
 
-type ClienteSesion = Awaited<ReturnType<typeof createClient>>;
 type ClienteAdmin = ReturnType<typeof createAdminClient>;
 
 type DatosCliente = {
@@ -275,17 +277,18 @@ function buscarClienteEnMapas(mapas: MapasClientes, claves: ClavesCliente): stri
 }
 
 /**
- * Clientes visibles para la sesión (la RLS decide el alcance), indexados por
- * email, teléfono y nombre normalizado. Tope de 5000 filas para no traer todo
+ * Clientes indexados por email, teléfono y nombre normalizado para reutilizar
+ * en el importador y en el alta manual. Se lee con service role (el permiso de
+ * flota ya está validado en la acción); tope de 5000 filas para no traer todo
  * el CRM en cada importación.
  */
-async function cargarMapasClientes(supabase: ClienteSesion): Promise<MapasClientes> {
+async function cargarMapasClientes(admin: ClienteAdmin): Promise<MapasClientes> {
   const mapas: MapasClientes = {
     porEmail: new Map(),
     porTelefono: new Map(),
     porNombre: new Map(),
   };
-  const { data } = await supabase
+  const { data } = await admin
     .from('clientes')
     .select('id, nombre, apellidos, email, phone')
     .order('created_at', { ascending: false })
@@ -371,9 +374,10 @@ export async function importarReservasHistoricas(
     };
   }
 
-  const supabase = await createClient();
   const admin = createAdminClient();
-  const { data: barcosData, error: barcosError } = await supabase
+  // Flota completa con service role: cada fila se valida después barco a barco
+  // con `puedeEscribirEnBarco` (membresía activa en la empresa dueña o admin).
+  const { data: barcosData, error: barcosError } = await admin
     .from('barcos')
     .select('id, empresa_id');
   if (barcosError) return { ok: false, error: 'No se ha podido cargar la flota.' };
@@ -402,7 +406,7 @@ export async function importarReservasHistoricas(
       return;
     }
     if (!puedeEscribirEnBarco(contexto, empresasPorBarco.get(fila.barcoId) ?? null)) {
-      errores.push(`${etiqueta}: solo puedes importar reservas de los barcos de tu empresa activa.`);
+      errores.push(`${etiqueta}: no tienes permiso para importar reservas en ese barco.`);
       return;
     }
     if (fila.claveFranja === '') {
@@ -426,7 +430,7 @@ export async function importarReservasHistoricas(
   }
 
   const empresaId = contexto.empresaActiva?.empresaId ?? null;
-  const mapas = await cargarMapasClientes(supabase);
+  const mapas = await cargarMapasClientes(admin);
   let clientesCreados = 0;
 
   const filasReserva: FilaReservaInsert[] = [];
@@ -464,7 +468,9 @@ export async function importarReservasHistoricas(
 
     let clienteId = buscarClienteEnMapas(mapas, claves);
     if (!clienteId) {
-      const creado = await crearClienteAdmin(admin, empresaId, datos);
+      // El cliente se cuelga de la empresa dueña del barco (tenant del alta).
+      const empresaBarco = empresasPorBarco.get(fila.barcoId ?? '') ?? empresaId;
+      const creado = await crearClienteAdmin(admin, empresaBarco, datos);
       if (!creado.ok) {
         errores.push(`${fila.fecha} · ${fila.clienteNombre}: ${creado.error}`);
         continue;
@@ -613,24 +619,26 @@ export async function crearReservaManual(
   const total = parsearImporte(datos.total);
   if (total === null || total < 0) return { ok: false, error: 'El importe total no es válido.' };
 
-  const supabase = await createClient();
   const admin = createAdminClient();
   const empresaId = contexto.empresaActiva?.empresaId ?? null;
 
-  // 1 · Barco: solo la empresa activa (el admin puede con cualquier barco).
-  const { data: barco, error: barcoError } = await supabase
+  // 1 · Barco y gate de escritura. La lectura va con service role para que la
+  // RLS no oculte barcos de una empresa donde el usuario es miembro activo
+  // aunque su empresa activa de sesión sea otra (p. ej. agencia + armadora).
+  const { data: barco, error: barcoError } = await admin
     .from('barcos')
     .select('id, empresa_id')
     .eq('id', datos.barcoId)
     .maybeSingle();
   if (barcoError) return { ok: false, error: barcoError.message };
   if (!barco) return { ok: false, error: 'No tienes acceso a ese barco.' };
-  if (!contexto.esAdminPlataforma && barco.empresa_id !== empresaId) {
-    return { ok: false, error: 'Solo puedes crear reservas en los barcos de tu empresa activa.' };
-  }
   if (!puedeEscribirEnBarco(contexto, barco.empresa_id)) {
     return { ok: false, error: 'No tienes permiso para escribir reservas en esa flota.' };
   }
+
+  // Tenant del alta: la empresa dueña del barco (el cliente nuevo se cuelga de
+  // ella); si el barco no tiene empresa, la empresa activa de la sesión.
+  const empresaBarco = barco.empresa_id ?? empresaId;
 
   // 2 · Franja: tiene que salir del catálogo vigente del barco para esa fecha.
   const franjas = await consultarFranjasDisponibles({ barcoId: datos.barcoId, fecha: datos.fecha });
@@ -639,10 +647,10 @@ export async function crearReservaManual(
     return { ok: false, error: 'La franja elegida no está disponible para ese barco y fecha.' };
   }
 
-  // 3 · Cliente existente (visible bajo RLS) o alta nueva.
+  // 3 · Cliente existente (el selector de la UI ya lo filtra por RLS) o alta nueva.
   let clienteId: string | null = datos.clienteId;
   if (clienteId) {
-    const { data: cliente, error: clienteError } = await supabase
+    const { data: cliente, error: clienteError } = await admin
       .from('clientes')
       .select('id')
       .eq('id', clienteId)
@@ -659,10 +667,10 @@ export async function crearReservaManual(
     if (limpios.nombre === '') {
       return { ok: false, error: 'Indica el nombre del cliente o elige uno existente.' };
     }
-    const mapas = await cargarMapasClientes(supabase);
+    const mapas = await cargarMapasClientes(admin);
     clienteId = buscarClienteEnMapas(mapas, claves);
     if (!clienteId) {
-      const creado = await crearClienteAdmin(admin, empresaId, limpios);
+      const creado = await crearClienteAdmin(admin, empresaBarco, limpios);
       if (!creado.ok) return { ok: false, error: creado.error };
       clienteId = creado.data;
       revalidatePath('/dashboard/clients');
