@@ -4,7 +4,7 @@ import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
-import { obtenerContextoSesionLectura, resolverContextoSesion } from '@/utils/sesion-servidor';
+import { resolverContextoSesion } from '@/utils/sesion-servidor';
 import {
   CABECERA_RUTA,
   COOKIE_EMPRESA_ACTIVA,
@@ -33,9 +33,10 @@ const uuidSchema = z
  * fuera de él (una Server Action lanzada desde el cliente), lanza el
  * `Minified React error #441`.
  *
- * Para leer el contexto dentro de Server Components (`layout.tsx` / `page.tsx`)
- * usa `obtenerContextoSesionLectura()` de `@/utils/sesion-servidor`, que sí va
- * memoizada por petición con `cache()`.
+ * No hay variante memoizada: `resolverContextoSesion()` de
+ * `@/utils/sesion-servidor` es la única implementación y tampoco usa `cache()`
+ * de React. Los Server Components (`layout.tsx` / `page.tsx`) la importan
+ * directamente de `@/utils/sesion-servidor`.
  */
 export async function obtenerContextoSesion(): Promise<ContextoSesion | null> {
   return resolverContextoSesion();
@@ -92,12 +93,12 @@ export async function cambiarEmpresaActiva(
  * cualquier página de servidor nueva.
  *
  * ⚠️ Solo para **Server Components** (`layout.tsx` / `page.tsx`): lee el
- * contexto con `obtenerContextoSesionLectura()` (memoizado con `cache()` de
- * React). Nunca invocarla desde una Server Action ni desde un componente
- * `"use client"` (React error #441).
+ * contexto con `resolverContextoSesion()` (sin `cache()` de React) y usa
+ * `redirect()` de `next/navigation`, así que nunca debe invocarse desde una
+ * Server Action ni desde un componente `"use client"`.
  */
 export async function verificarAccesoRuta(ruta: string): Promise<void> {
-  const contexto = await obtenerContextoSesionLectura();
+  const contexto = await resolverContextoSesion();
   if (!contexto) redirect('/login');
 
   const acceso = resolverAccesoRuta(contexto, ruta);
@@ -112,12 +113,12 @@ export async function verificarAccesoRuta(ruta: string): Promise<void> {
  * Devuelve el contexto ya resuelto para no repetir las RPC de sesión.
  *
  * ⚠️ Solo para **Server Components** (`app/dashboard/layout.tsx`): lee el
- * contexto con `obtenerContextoSesionLectura()`, memoizado por petición. Nunca
- * invocarla desde una Server Action ni desde un componente `"use client"`
- * (React error #441).
+ * contexto con `resolverContextoSesion()` (sin `cache()` de React) y usa
+ * `redirect()`, así que nunca debe invocarse desde una Server Action ni desde
+ * un componente `"use client"`.
  */
 export async function obtenerContextoConGuard(): Promise<ContextoSesion> {
-  const contexto = await obtenerContextoSesionLectura();
+  const contexto = await resolverContextoSesion();
   if (!contexto) redirect('/login');
 
   const ruta = (await headers()).get(CABECERA_RUTA);

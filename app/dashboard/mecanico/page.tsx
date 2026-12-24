@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { obtenerContextoSesionLectura } from '@/utils/sesion-servidor';
+import { resolverContextoSesion } from '@/utils/sesion-servidor';
 import { createAdminClient } from '@/utils/supabase-admin';
 import { esMecanico, puedeVerMecanico, tieneTipo } from '@/utils/sesion';
 import PanelMecanico, {
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
  * es mecánico, armador o administrador de plataforma.
  */
 export default async function MecanicoPage() {
-  const contexto = await obtenerContextoSesionLectura();
+  const contexto = await resolverContextoSesion();
   if (!contexto) redirect('/login');
   if (!puedeVerMecanico(contexto)) redirect('/dashboard');
 

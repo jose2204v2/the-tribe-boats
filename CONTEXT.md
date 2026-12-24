@@ -186,6 +186,35 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0059 — Causa real del `Minified React error #441`: constantes
+  exportadas desde un módulo `'use server'` — 2026-12-24** (vigente):
+  - **Causa raíz** (el Bloque 0058 quitó `cache()`, pero el error seguía): la
+    página `app/dashboard/finanzas/page.tsx` es `"use client"` e importaba
+    `CATEGORIAS_GASTO` y `TIPOS_PAGO_EMPLEADO` de `app/actions/finanzas.ts`, que
+    es `'use server'`. Un módulo `'use server'` **solo puede exportar funciones
+    asíncronas**: Next compilaba esas constantes como *server references*
+    (`createServerReference(..., "CATEGORIAS_GASTO")`) también en el chunk de
+    servidor, así que `CATEGORIAS_GASTO.map(...)` del render lanzaba
+    `TypeError: CATEGORIAS_GASTO.map is not a function` durante el SSR y React
+    lo propagaba al cliente como `Minified React error #441`.
+  - **Nuevo `utils/finanzas.ts`** (módulo neutro, sin `'use server'`):
+    `CATEGORIAS_GASTO`, `TIPOS_PAGO_EMPLEADO`, `ESTADO_PAGO_EMPLEADO` y sus
+    tipos `CategoriaGasto`, `TipoPagoEmpleado`, `EstadoPagoEmpleado`.
+  - **`app/actions/finanzas.ts`**: ya solo exporta Server Actions async; importa
+    los catálogos de `@/utils/finanzas` para los `z.enum(...)`.
+  - **`app/dashboard/finanzas/page.tsx`**: importa constantes y tipos desde
+    `@/utils/finanzas`; el `catch` de `cargar()` registra `console.error("[finanzas]", fallo)`.
+  - **Fuera `cache()` de React en todo `app`/`utils`**: `utils/sesion-servidor.ts`
+    elimina `import { cache } from 'react'` y la variante memoizada
+    `obtenerContextoSesionLectura`; `resolverContextoSesion()` es la **única**
+    implementación. La usan ahora los Server Components
+    (`app/dashboard/page.tsx`, `app/dashboard/admin/page.tsx`,
+    `app/dashboard/admin/layout.tsx`, `app/dashboard/mecanico/page.tsx`,
+    `app/dashboard/boats/[id]/ficha-vip/page.tsx`) y
+    `verificarAccesoRuta()` / `obtenerContextoConGuard()` en
+    `app/actions/sesion.ts`.
+  - **Gate**: `scripts/_gate-build.cmd` → `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+    `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 - **Bloque 0058 — Fix `Minified React error #441` en `/dashboard/finanzas`
   (sesión sin `cache()` en Server Actions) — 2026-12-24** (vigente):
   - **Causa**: el commit `50a3b34` envolvió en `cache()` de React
@@ -458,11 +487,13 @@ tarea.
 
 ## 7. Pendientes abiertos
 
-- **0058 en vivo (React #441)**: tras desplegar, abrir `/dashboard/finanzas` en
-  producción como `marc.armador@boatingibiza.test` y confirmar que ya no aparece
-  `Minified React error #441`; probar además una mutación de finanzas (marcar
-  pagado un pago de empleado o crear un gasto) y un cambio de empresa activa
-  desde el menú.
+- **0058/0059 en vivo (React #441)**: tras desplegar, abrir `/dashboard/finanzas`
+  en producción como `marc.armador@boatingibiza.test` y confirmar que ya no
+  aparece `Minified React error #441` (Bloque 0059: constantes fuera de
+  `'use server'`) y que el desplegable de **Categoría** y **Tipo** de pago se
+  pinta con sus opciones; probar además una mutación de finanzas (marcar pagado
+  un pago de empleado o crear un gasto) y un cambio de empresa activa desde el
+  menú.
 - **0057 en vivo (finanzas + pagos)**: entrar como `marc.armador@boatingibiza.test`
   y abrir `/dashboard/finanzas`: debe cargar sin quedarse en «Cargando…», con
   selector de año, «Incluir históricas», ingresos/gastos y aviso + «Reintentar»

@@ -12,6 +12,7 @@ import {
   type ContextoSesion,
 } from '@/utils/sesion';
 import type { ResultadoAccion } from '@/utils/operacion';
+import { CATEGORIAS_GASTO, TIPOS_PAGO_EMPLEADO } from '@/utils/finanzas';
 
 /**
  * Finanzas corporativas del armador (THE TRIBE Bloque C, migracion `0037`):
@@ -34,12 +35,11 @@ const fechaSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener
 const importeSchema = z.number().positive('El importe debe ser mayor que cero').max(10000000, 'Importe fuera de rango');
 const textoCorto = (max: number) => z.string().trim().max(max);
 
-export const CATEGORIAS_GASTO = ['combustible', 'amarre', 'mantenimiento', 'seguro', 'limpieza', 'provisiones', 'licencias', 'marketing', 'otros'] as const;
-export type CategoriaGasto = (typeof CATEGORIAS_GASTO)[number];
-export const TIPOS_PAGO_EMPLEADO = ['nómina', 'complemento', 'bono', 'reembolso', 'otro'] as const;
-export type TipoPagoEmpleado = (typeof TIPOS_PAGO_EMPLEADO)[number];
-export const ESTADO_PAGO_EMPLEADO = ['pendiente', 'pagado', 'cancelado'] as const;
-export type EstadoPagoEmpleado = (typeof ESTADO_PAGO_EMPLEADO)[number];
+// Los catálogos y tipos compartidos con la pantalla cliente viven en
+// `@/utils/finanzas`: un módulo `'use server'` solo puede exportar funciones
+// asíncronas y Next compilaba estas constantes como *server references*, lo que
+// rompía `/dashboard/finanzas` al ejecutar `CATEGORIAS_GASTO.map(...)`
+// (`Minified React error #441`). Ver Bloque 0059 en `CONTEXT.md`.
 
 function zodMessage(error: z.ZodError): string {
   return error.issues.map((issue) => issue.message).join(' · ');

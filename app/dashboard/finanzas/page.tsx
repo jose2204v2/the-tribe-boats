@@ -32,11 +32,13 @@ import {
   eliminarGastoEmpresa,
   eliminarPagoEmpleado,
   marcarPagoEmpleadoPagado,
+} from "@/app/actions/finanzas";
+import {
   CATEGORIAS_GASTO,
   TIPOS_PAGO_EMPLEADO,
   type CategoriaGasto,
   type TipoPagoEmpleado,
-} from "@/app/actions/finanzas";
+} from "@/utils/finanzas";
 import { fechaHoyISO, formatearEuros } from "@/utils/operacion";
 import type { ContextoSesion } from "@/utils/sesion";
 import { puedeVerFinanzas } from "@/utils/sesion";
@@ -263,7 +265,7 @@ export default function FinanzasPage() {
     } catch (fallo) {
       // Antes un throw dejaba `cargando` en true para siempre (pantalla
       // bloqueada en «Cargando finanzas…»). Ahora siempre se sale del spinner.
-      console.error("Error al cargar finanzas:", fallo);
+      console.error("[finanzas]", fallo);
       setError(
         fallo instanceof Error && fallo.message
           ? fallo.message

@@ -1,6 +1,5 @@
 import 'server-only';
 
-import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/server';
 import {
@@ -24,11 +23,12 @@ import {
  * - La empresa activa vive en la cookie `empresa_activa_id`; si no existe o ya no
  *   es válida se usa la principal (agencia → armador → resto).
  *
- * ⚠️ Es la función **base, SIN `cache()` de React**: la invocan las Server
- * Actions y mutaciones (incluidas las de `/dashboard/finanzas`) y cualquier
- * componente `"use client"`. `cache()` de React solo es válido dentro de un
- * render de servidor; fuera de él (una Server Action lanzada desde el cliente)
- * lanza `Minified React error #441`.
+ * ⚠️ **Única implementación y sin `cache()` de React** (Bloque 0059): la
+ * invocan los Server Components (`layout.tsx` / `page.tsx`), las Server Actions
+ * y mutaciones (incluidas las de `/dashboard/finanzas`), los Route Handlers y
+ * cualquier componente `"use client"`. `cache()` de React quedó descartado en
+ * esta ruta: ataba la lectura a un render de servidor y quedaba a un paso de
+ * reproducir el `Minified React error #441`.
  */
 export async function resolverContextoSesion(): Promise<ContextoSesion | null> {
   const supabase = await createClient();
@@ -108,17 +108,4 @@ export async function resolverContextoSesion(): Promise<ContextoSesion | null> {
   };
 }
 
-/**
- * Lectura del contexto memoizada **por petición** con `cache()` de React: el
- * layout del dashboard, el `layout.tsx` del segmento y la propia página
- * comparten una sola llamada a `auth.getUser()`, `vincular_perfil()` y
- * `mi_contexto_empresas()` dentro del mismo render. Cada petición nueva vuelve
- * a resolverlo (no hay caché entre usuarios ni entre navegaciones).
- *
- * ⚠️ Solo para lectura dentro de **Server Components** (`layout.tsx` y
- * `page.tsx`). Nunca llamarla desde una Server Action, una mutación o un
- * componente `"use client"`: ahí React lanza `Minified React error #441`; para
- * esos casos existe `obtenerContextoSesion()` en `app/actions/sesion.ts`, que
- * usa la variante base sin `cache()`.
- */
-export const obtenerContextoSesionLectura = cache(resolverContextoSesion);
+

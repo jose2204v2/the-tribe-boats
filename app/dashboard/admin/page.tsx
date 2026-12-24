@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createAdminClient } from '@/utils/supabase-admin';
-import { obtenerContextoSesionLectura } from '@/utils/sesion-servidor';
+import { resolverContextoSesion } from '@/utils/sesion-servidor';
 import PanelAdmin, {
   type AcuerdoAdmin,
   type AuditorioAdmin,
@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic';
  * van por `app/actions/admin.ts`, que vuelve a exigir el rol.
  */
 export default async function AdminPage() {
-  const contexto = await obtenerContextoSesionLectura();
+  const contexto = await resolverContextoSesion();
   if (!contexto) redirect('/login');
   if (!contexto.esAdminPlataforma) redirect('/dashboard');
 
