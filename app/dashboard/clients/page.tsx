@@ -144,96 +144,105 @@ export default function ClientsPage() {
   const supabase = useMemo(() => createClient(), []);
 
   const fetchClients = useCallback(async () => {
-    const [accesoFlotaActual, { data, error }] = await Promise.all([
-      obtenerAccesoVisibilidadFlota(),
-      supabase
-        .from("clientes")
-        .select("*")
-        .order("nombre", { ascending: true }),
-    ]);
-
-    if (error) {
-      setError(error.message);
-      setLoading(false);
-      return;
-    }
-
-    // 0049: nombres de agencias colaboradoras para la pastilla de origen.
-    setAccesoFlota(accesoFlotaActual);
-    if (accesoFlotaActual.modoFlota) {
-      const { data: empData } = await supabase.from("empresas").select("id, nombre");
-      setNombresEmpresas(mapaNombresEmpresas(empData));
-    } else {
-      setNombresEmpresas({});
-    }
-
-    const cartera = data || [];
-    setClients(cartera);
-
-    const ids = cartera.map((cliente) => cliente.id);
-
-    if (ids.length > 0) {
-      // Historial de reservas y contratiempos por cliente (Bloque 2, v3 §8 y §10).
-      const [reservasRes, incidenciasRes, propuestasRes] = await Promise.all([
+    try {
+      const [accesoFlotaActual, { data, error }] = await Promise.all([
+        obtenerAccesoVisibilidadFlota(),
         supabase
-          .from("reservas")
-          .select("id, cliente_id, fecha, clave_franja, status, barco_id, total_price")
-          .in("cliente_id", ids)
-          .order("fecha", { ascending: false }),
-        supabase
-          .from("incidencias")
+          .from("clientes")
+          // Solo las columnas que pinta la pantalla (antes `select("*")`).
           .select(
-            "id, cliente_id, reservation_id, tipo, resolucion, description, created_at, es_fuerza_mayor"
+            "id, nombre, apellidos, email, phone, proveniencia, proveniencia_detalle, referido_por, agencia_propietaria_id"
           )
-          .in("cliente_id", ids)
-          .order("created_at", { ascending: false }),
-        supabase.from("propuestas").select("cliente_id").in("cliente_id", ids),
+          .order("nombre", { ascending: true }),
       ]);
 
-      const reservas = (reservasRes.data ?? []) as ReservaCliente[];
-
-      const conteoPropuestas: Record<string, number> = {};
-      ((propuestasRes.data ?? []) as { cliente_id: string | null }[]).forEach((fila) => {
-        if (!fila.cliente_id) return;
-        conteoPropuestas[fila.cliente_id] = (conteoPropuestas[fila.cliente_id] ?? 0) + 1;
-      });
-      setPropuestasPorCliente(conteoPropuestas);
-
-      const porCliente: Record<string, ReservaCliente[]> = {};
-      reservas.forEach((reserva) => {
-        if (!reserva.cliente_id) return;
-        const actuales = porCliente[reserva.cliente_id] ?? [];
-        actuales.push(reserva);
-        porCliente[reserva.cliente_id] = actuales;
-      });
-      setReservasPorCliente(porCliente);
-
-      const incidencias = (incidenciasRes.data ?? []) as IncidenciaCliente[];
-      const incidenciasPorId: Record<string, IncidenciaCliente[]> = {};
-      incidencias.forEach((incidencia) => {
-        if (!incidencia.cliente_id) return;
-        const actuales = incidenciasPorId[incidencia.cliente_id] ?? [];
-        actuales.push(incidencia);
-        incidenciasPorId[incidencia.cliente_id] = actuales;
-      });
-      setIncidenciasPorCliente(incidenciasPorId);
-
-      const barcoIds = Array.from(
-        new Set(reservas.map((reserva) => reserva.barco_id).filter((id): id is string => Boolean(id)))
-      );
-
-      if (barcoIds.length > 0) {
-        const { data: barcosData } = await supabase
-          .from("barcos")
-          .select("id, nombre")
-          .in("id", barcoIds);
-        setBarcos(barcosData ?? []);
-      } else {
-        setBarcos([]);
+      if (error) {
+        setError(error.message);
+        return;
       }
-    }
 
-    setLoading(false);
+      // 0049: nombres de agencias colaboradoras para la pastilla de origen.
+      setAccesoFlota(accesoFlotaActual);
+
+      const cartera = (data || []) as Client[];
+      setClients(cartera);
+
+      const ids = cartera.map((cliente) => cliente.id);
+
+      if (ids.length > 0) {
+        // Historial de reservas y contratiempos por cliente (Bloque 2, v3 §8 y §10).
+        // `empresas` (0049) viaja en la misma ronda en vez de esperar a solas.
+        const [reservasRes, incidenciasRes, propuestasRes, empresasRes] = await Promise.all([
+          supabase
+            .from("reservas")
+            .select("id, cliente_id, fecha, clave_franja, status, barco_id, total_price")
+            .in("cliente_id", ids)
+            .order("fecha", { ascending: false }),
+          supabase
+            .from("incidencias")
+            .select(
+              "id, cliente_id, reservation_id, tipo, resolucion, description, created_at, es_fuerza_mayor"
+            )
+            .in("cliente_id", ids)
+            .order("created_at", { ascending: false }),
+          supabase.from("propuestas").select("cliente_id").in("cliente_id", ids),
+          accesoFlotaActual.modoFlota
+            ? supabase.from("empresas").select("id, nombre")
+            : Promise.resolve({ data: null }),
+        ]);
+
+        setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empresasRes.data) : {});
+
+        const reservas = (reservasRes.data ?? []) as ReservaCliente[];
+
+        const conteoPropuestas: Record<string, number> = {};
+        ((propuestasRes.data ?? []) as { cliente_id: string | null }[]).forEach((fila) => {
+          if (!fila.cliente_id) return;
+          conteoPropuestas[fila.cliente_id] = (conteoPropuestas[fila.cliente_id] ?? 0) + 1;
+        });
+        setPropuestasPorCliente(conteoPropuestas);
+
+        const porCliente: Record<string, ReservaCliente[]> = {};
+        reservas.forEach((reserva) => {
+          if (!reserva.cliente_id) return;
+          const actuales = porCliente[reserva.cliente_id] ?? [];
+          actuales.push(reserva);
+          porCliente[reserva.cliente_id] = actuales;
+        });
+        setReservasPorCliente(porCliente);
+
+        const incidencias = (incidenciasRes.data ?? []) as IncidenciaCliente[];
+        const incidenciasPorId: Record<string, IncidenciaCliente[]> = {};
+        incidencias.forEach((incidencia) => {
+          if (!incidencia.cliente_id) return;
+          const actuales = incidenciasPorId[incidencia.cliente_id] ?? [];
+          actuales.push(incidencia);
+          incidenciasPorId[incidencia.cliente_id] = actuales;
+        });
+        setIncidenciasPorCliente(incidenciasPorId);
+
+        const barcoIds = Array.from(
+          new Set(reservas.map((reserva) => reserva.barco_id).filter((id): id is string => Boolean(id)))
+        );
+
+        if (barcoIds.length > 0) {
+          const { data: barcosData } = await supabase
+            .from("barcos")
+            .select("id, nombre")
+            .in("id", barcoIds);
+          setBarcos(barcosData ?? []);
+        } else {
+          setBarcos([]);
+        }
+      } else if (accesoFlotaActual.modoFlota) {
+        const { data: empData } = await supabase.from("empresas").select("id, nombre");
+        setNombresEmpresas(mapaNombresEmpresas(empData));
+      } else {
+        setNombresEmpresas({});
+      }
+    } finally {
+      setLoading(false);
+    }
   }, [supabase]);
 
   useEffect(() => {

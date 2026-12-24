@@ -178,37 +178,43 @@ export default function CalendarPage() {
   }, [anioFecha]);
 
   const fetchBoats = useCallback(async () => {
-    const [contexto, barcosRes] = await Promise.all([
-      obtenerContextoSesion(),
-      supabase
-        .from("barcos")
-        .select("id, nombre, capacidad, imagenes, ficha_extendida")
-        .order("nombre"),
-    ]);
+    try {
+      const [contexto, barcosRes] = await Promise.all([
+        obtenerContextoSesion(),
+        supabase
+          .from("barcos")
+          .select("id, nombre, capacidad, imagenes, ficha_extendida")
+          .order("nombre"),
+      ]);
 
-    let filas = (barcosRes.data ?? []) as Boat[];
-    const empresaActiva = contexto?.empresaActiva ?? null;
-    const consulta =
-      Boolean(empresaActiva) &&
-      !contexto?.esAdminPlataforma &&
-      !tieneTipo(empresaActiva, "armador") &&
-      tieneTipo(empresaActiva, "agencia");
-    setModoConsulta(consulta);
+      if (barcosRes.error) throw barcosRes.error;
+      let filas = (barcosRes.data ?? []) as Boat[];
+      const empresaActiva = contexto?.empresaActiva ?? null;
+      const consulta =
+        Boolean(empresaActiva) &&
+        !contexto?.esAdminPlataforma &&
+        !tieneTipo(empresaActiva, "armador") &&
+        tieneTipo(empresaActiva, "agencia");
+      setModoConsulta(consulta);
 
-    // La agencia solo consulta barcos con un acuerdo firmado por ambas partes.
-    if (consulta && empresaActiva) {
-      const { data: acuerdos } = await supabase
-        .from("acuerdos_agencia")
-        .select(COLUMNAS_ACUERDO_FIRMA)
-        .eq("agencia_id", empresaActiva.empresaId);
-      const vigentes = ((acuerdos ?? []) as AcuerdoParaFirma[]).filter(acuerdoFirmado);
-      filas = filas.filter((barco) =>
-        vigentes.some((acuerdo) => acuerdoCubreBarco(acuerdo, barco.id)),
-      );
+      // La agencia solo consulta barcos con un acuerdo firmado por ambas partes.
+      if (consulta && empresaActiva) {
+        const { data: acuerdos } = await supabase
+          .from("acuerdos_agencia")
+          .select(COLUMNAS_ACUERDO_FIRMA)
+          .eq("agencia_id", empresaActiva.empresaId);
+        const vigentes = ((acuerdos ?? []) as AcuerdoParaFirma[]).filter(acuerdoFirmado);
+        filas = filas.filter((barco) =>
+          vigentes.some((acuerdo) => acuerdoCubreBarco(acuerdo, barco.id)),
+        );
+      }
+
+      setBoats(filas);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al cargar los barcos");
+    } finally {
+      setCargando(false);
     }
-
-    setBoats(filas);
-    setCargando(false);
   }, [supabase]);
 
   /**

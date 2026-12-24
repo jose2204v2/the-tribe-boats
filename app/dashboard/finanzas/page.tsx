@@ -15,6 +15,7 @@ import {
   PiggyBank,
   Plus,
   Receipt,
+  RefreshCw,
   Ship,
   Trash2,
   TrendingDown,
@@ -59,8 +60,15 @@ import { StaggerGrid, StaggerItem, InteractiveCard } from "../components/MotionP
  *   flota) y por agente pagador (Joel VIP vs. agentes simples), leyendo
  *   `empresas.nivel_agente`.
  */
-type Gasto = Database["public"]["Tables"]["gastos_empresa"]["Row"];
-type PagoEmpleado = Database["public"]["Tables"]["pagos_empleados"]["Row"];
+// Columnas que la pantalla usa de verdad: nada de `select('*')`.
+type Gasto = Pick<
+  Database["public"]["Tables"]["gastos_empresa"]["Row"],
+  "id" | "empresa_id" | "barco_id" | "categoria" | "concepto" | "importe" | "fecha" | "factura_url" | "notas"
+>;
+type PagoEmpleado = Pick<
+  Database["public"]["Tables"]["pagos_empleados"]["Row"],
+  "id" | "empresa_id" | "empleado_id" | "tipo" | "concepto" | "importe" | "fecha_pago" | "estado" | "metodo_pago" | "periodo_desde" | "periodo_hasta"
+>;
 type LedgerRow = Database["public"]["Functions"]["comisiones_ledger"]["Returns"][number];
 
 type BarcoOpcion = { id: string; nombre: string };
@@ -145,99 +153,125 @@ export default function FinanzasPage() {
 
   const cargar = useCallback(async () => {
     setError(null);
-    const contextoActual = await obtenerContextoSesion();
-    setContexto(contextoActual);
-    const puede = contextoActual ? puedeVerFinanzas(contextoActual) : false;
-    setAutorizado(puede);
-    const empresaId = contextoActual?.empresaActivaId ?? null;
-    if (!puede || !empresaId) {
-      setCargando(false);
-      return;
-    }
+    try {
+      const contextoActual = await obtenerContextoSesion();
+      setContexto(contextoActual);
+      const puede = contextoActual ? puedeVerFinanzas(contextoActual) : false;
+      setAutorizado(puede);
+      const empresaId = contextoActual?.empresaActivaId ?? null;
+      if (!puede || !empresaId) return;
 
-    const [barcosRes, membresiasRes, empresasRes, ledgerRes] = await Promise.all([
-      supabase.from("barcos").select("id, nombre").eq("empresa_id", empresaId).order("nombre"),
-      supabase.from("membresias").select("usuario_id, puesto, activo").eq("empresa_id", empresaId),
-      supabase.from("empresas").select("id, nombre, nivel_agente"),
-      supabase.rpc("comisiones_ledger"),
-    ]);
+      const [barcosRes, membresiasRes, empresasRes, ledgerRes] = await Promise.all([
+        supabase.from("barcos").select("id, nombre").eq("empresa_id", empresaId).order("nombre"),
+        supabase.from("membresias").select("usuario_id, puesto, activo").eq("empresa_id", empresaId),
+        supabase.from("empresas").select("id, nombre, nivel_agente"),
+        supabase.rpc("comisiones_ledger"),
+      ]);
 
-    const opcionesBarco = (barcosRes.data ?? []) as BarcoOpcion[];
-    setBarcos(opcionesBarco);
-    setEmpresasAgentes((empresasRes.data ?? []) as EmpresaOpcion[]);
-    setLedger((ledgerRes.data ?? []) as LedgerRow[]);
+      const opcionesBarco = (barcosRes.data ?? []) as BarcoOpcion[];
+      setBarcos(opcionesBarco);
+      setEmpresasAgentes((empresasRes.data ?? []) as EmpresaOpcion[]);
+      setLedger((ledgerRes.data ?? []) as LedgerRow[]);
 
-    const membresias = membresiasRes.data ?? [];
-    const usuarioIds = membresias.map((m) => m.usuario_id);
-    let opcionesTrabajador: TrabajadorOpcion[] = [];
-    if (usuarioIds.length > 0) {
-      const { data: usuarios } = await supabase.from("usuarios").select("id, first_name, last_name, email").in("id", usuarioIds);
-      const porId = new Map((usuarios ?? []).map((u) => [u.id, u]));
-      opcionesTrabajador = membresias.map((m) => {
-        const u = porId.get(m.usuario_id);
+      const membresias = membresiasRes.data ?? [];
+      const usuarioIds = membresias.map((m) => m.usuario_id);
+
+      const [gastosRes, pagosRes, pagosCobroRes, historicasRes, usuariosRes] = await Promise.all([
+        supabase
+          .from("gastos_empresa")
+          .select("id, empresa_id, barco_id, categoria, concepto, importe, fecha, factura_url, notas")
+          .eq("empresa_id", empresaId)
+          .order("fecha", { ascending: false }),
+        supabase
+          .from("pagos_empleados")
+          .select("id, empresa_id, empleado_id, tipo, concepto, importe, fecha_pago, estado, metodo_pago, periodo_desde, periodo_hasta")
+          .eq("empresa_id", empresaId)
+          .order("fecha_pago", { ascending: false }),
+        supabase.from("pagos").select("amount, status, created_at, linea_id, empresa_cobradora_id").eq("status", "completado").gte("created_at", `${desde}T00:00:00`).lte("created_at", `${hasta}T23:59:59`),
+        // 0053: históricas (importador 2023-2026) solo cuando se pide: no tienen
+        // `pagos` asociados y su ingreso es `reservas.total_price` por su fecha.
+        incluirHistoricas
+          ? supabase.from("reservas").select("barco_id, total_price").eq("es_historica", true).gte("fecha", desde).lte("fecha", hasta)
+          : Promise.resolve({ data: [], error: null }),
+        usuarioIds.length > 0
+          ? supabase.from("usuarios").select("id, first_name, last_name, email").in("id", usuarioIds)
+          : Promise.resolve({
+              data: [] as { id: string; first_name: string | null; last_name: string | null; email: string | null }[],
+              error: null,
+            }),
+      ]);
+
+      const usuariosPorId = new Map((usuariosRes.data ?? []).map((u) => [u.id, u]));
+      const opcionesTrabajador: TrabajadorOpcion[] = membresias.map((m) => {
+        const u = usuariosPorId.get(m.usuario_id);
         return {
           id: m.usuario_id,
           nombre: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || u?.email || "Trabajador",
           puesto: m.puesto,
         };
       });
-    }
-    setTrabajadores(opcionesTrabajador);
+      setTrabajadores(opcionesTrabajador);
 
-    const [gastosRes, pagosRes, pagosCobroRes, historicasRes] = await Promise.all([
-      supabase.from("gastos_empresa").select("*").eq("empresa_id", empresaId).order("fecha", { ascending: false }),
-      supabase.from("pagos_empleados").select("*").eq("empresa_id", empresaId).order("fecha_pago", { ascending: false }),
-      supabase.from("pagos").select("amount, status, created_at, linea_id, empresa_cobradora_id").eq("status", "completado").gte("created_at", `${desde}T00:00:00`).lte("created_at", `${hasta}T23:59:59`),
-      // 0053: históricas (importador 2023-2026) solo cuando se pide: no tienen
-      // `pagos` asociados y su ingreso es `reservas.total_price` por su fecha.
-      incluirHistoricas
-        ? supabase.from("reservas").select("barco_id, total_price").eq("es_historica", true).gte("fecha", desde).lte("fecha", hasta)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+      // Ningún fallo de consulta puede quedar silencioso: si algo falla se
+      // muestra el mensaje real en pantalla en vez de quedarse «Cargando…».
+      const errores = [gastosRes.error, pagosRes.error, pagosCobroRes.error, historicasRes.error, usuariosRes.error]
+        .map((fallo) => fallo?.message)
+        .filter((mensaje): mensaje is string => Boolean(mensaje));
+      if (errores.length > 0) setError([...new Set(errores)].join(" · "));
 
-    if (gastosRes.error) setError(gastosRes.error.message);
-    setGastos((gastosRes.data ?? []) as Gasto[]);
-    setPagosEmpleados((pagosRes.data ?? []) as PagoEmpleado[]);
+      setGastos((gastosRes.data ?? []) as Gasto[]);
+      setPagosEmpleados((pagosRes.data ?? []) as PagoEmpleado[]);
 
-    // Ingresos por barco: pagos completados de lineas de reservas de la flota
-    // (o cobrados directamente por la empresa activa).
-    const porBarco = new Map<string, number>();
-    const lineaIds = [...new Set((pagosCobroRes.data ?? []).map((p) => p.linea_id).filter(Boolean))] as string[];
-    const barcoDeLinea = new Map<string, string | null>();
-    if (lineaIds.length > 0) {
-      const { data: lineas } = await supabase.from("lineas_reserva").select("id, reserva_id").in("id", lineaIds);
-      const reservaIds = [...new Set((lineas ?? []).map((l) => l.reserva_id))];
-      const barcoDeReserva = new Map<string, string | null>();
-      if (reservaIds.length > 0) {
-        const { data: reservas } = await supabase.from("reservas").select("id, barco_id").in("id", reservaIds);
-        for (const r of reservas ?? []) barcoDeReserva.set(r.id, r.barco_id);
+      // Ingresos por barco: pagos completados de lineas de reservas de la flota
+      // (o cobrados directamente por la empresa activa).
+      const porBarco = new Map<string, number>();
+      const lineaIds = [...new Set((pagosCobroRes.data ?? []).map((p) => p.linea_id).filter(Boolean))] as string[];
+      const barcoDeLinea = new Map<string, string | null>();
+      if (lineaIds.length > 0) {
+        const { data: lineas } = await supabase.from("lineas_reserva").select("id, reserva_id").in("id", lineaIds);
+        const reservaIds = [...new Set((lineas ?? []).map((l) => l.reserva_id))];
+        const barcoDeReserva = new Map<string, string | null>();
+        if (reservaIds.length > 0) {
+          const { data: reservas } = await supabase.from("reservas").select("id, barco_id").in("id", reservaIds);
+          for (const r of reservas ?? []) barcoDeReserva.set(r.id, r.barco_id);
+        }
+        for (const l of lineas ?? []) barcoDeLinea.set(l.id, barcoDeReserva.get(l.reserva_id) ?? null);
       }
-      for (const l of lineas ?? []) barcoDeLinea.set(l.id, barcoDeReserva.get(l.reserva_id) ?? null);
-    }
-    for (const pago of pagosCobroRes.data ?? []) {
-      const barcoId = pago.linea_id ? barcoDeLinea.get(pago.linea_id) ?? null : null;
-      const esDeFlota = barcoId ? opcionesBarco.some((b) => b.id === barcoId) : false;
-      const cobradoPorMi = pago.empresa_cobradora_id === empresaId;
-      if (!esDeFlota && !cobradoPorMi) continue;
-      const claveBarco = barcoId ?? "sin-barco";
-      porBarco.set(claveBarco, (porBarco.get(claveBarco) ?? 0) + Number(pago.amount ?? 0));
-    }
-    if (incluirHistoricas) {
-      const historicas = (historicasRes.data ?? []) as {
-        barco_id: string | null;
-        total_price: number | null;
-      }[];
-      for (const historica of historicas) {
-        if (!historica.barco_id) continue;
-        if (!opcionesBarco.some((b) => b.id === historica.barco_id)) continue;
-        porBarco.set(
-          historica.barco_id,
-          (porBarco.get(historica.barco_id) ?? 0) + Number(historica.total_price ?? 0)
-        );
+      for (const pago of pagosCobroRes.data ?? []) {
+        const barcoId = pago.linea_id ? barcoDeLinea.get(pago.linea_id) ?? null : null;
+        const esDeFlota = barcoId ? opcionesBarco.some((b) => b.id === barcoId) : false;
+        const cobradoPorMi = pago.empresa_cobradora_id === empresaId;
+        if (!esDeFlota && !cobradoPorMi) continue;
+        const claveBarco = barcoId ?? "sin-barco";
+        porBarco.set(claveBarco, (porBarco.get(claveBarco) ?? 0) + Number(pago.amount ?? 0));
       }
+      if (incluirHistoricas) {
+        const historicas = (historicasRes.data ?? []) as {
+          barco_id: string | null;
+          total_price: number | null;
+        }[];
+        for (const historica of historicas) {
+          if (!historica.barco_id) continue;
+          if (!opcionesBarco.some((b) => b.id === historica.barco_id)) continue;
+          porBarco.set(
+            historica.barco_id,
+            (porBarco.get(historica.barco_id) ?? 0) + Number(historica.total_price ?? 0)
+          );
+        }
+      }
+      setIngresosPorBarco(porBarco);
+    } catch (fallo) {
+      // Antes un throw dejaba `cargando` en true para siempre (pantalla
+      // bloqueada en «Cargando finanzas…»). Ahora siempre se sale del spinner.
+      console.error("Error al cargar finanzas:", fallo);
+      setError(
+        fallo instanceof Error && fallo.message
+          ? fallo.message
+          : "No se pudieron cargar las finanzas. Inténtalo de nuevo."
+      );
+    } finally {
+      setCargando(false);
     }
-    setIngresosPorBarco(porBarco);
-    setCargando(false);
   }, [supabase, desde, hasta, incluirHistoricas]);
 
   useEffect(() => {
@@ -476,6 +510,27 @@ export default function FinanzasPage() {
     { etiqueta: "Beneficio neto del periodo", valor: beneficioNeto, detalle: "ingresos - comisiones - gastos - pagos", icono: PiggyBank, tono: beneficioNeto >= 0 ? "text-emerald-600" : "text-rose-600" },
   ];
 
+  // Aviso de error recuperable: siempre con botón para reintentar la carga.
+  const avisoError = error ? (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-red-700"
+    >
+      <span>Error: {error}</span>
+      <button
+        type="button"
+        data-seccion-tour="reintentar-finanzas"
+        onClick={() => {
+          setCargando(true);
+          void cargar();
+        }}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-red-500/40 bg-white px-3 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50"
+      >
+        <RefreshCw size={14} /> Reintentar
+      </button>
+    </div>
+  ) : null;
+
   if (cargando) {
     return (
       <div className="surface rounded-2xl p-8 text-center text-slate-500">
@@ -486,8 +541,15 @@ export default function FinanzasPage() {
 
   if (!autorizado) {
     return (
-      <div className="surface rounded-2xl p-8 text-center text-slate-500">
-        Finanzas es exclusiva del armador (Marc) y del administrador de plataforma. Tu puesto o tu tipo de empresa no tienen acceso a esta pantalla.
+      <div className="space-y-4">
+        {avisoError}
+        {!error && (
+          <div className="surface rounded-2xl p-8 text-center text-slate-500">
+            {contexto === null
+              ? "No hemos podido recuperar tu sesión. Recarga la página o vuelve a iniciar sesión."
+              : "Finanzas es exclusiva del armador (Marc) y del administrador de plataforma. Tu puesto o tu tipo de empresa no tienen acceso a esta pantalla."}
+          </div>
+        )}
       </div>
     );
   }
@@ -505,11 +567,7 @@ export default function FinanzasPage() {
         ]}
       />
 
-      {error && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-red-700">
-          Error: {error}
-        </div>
-      )}
+      {avisoError}
 
       <section data-seccion-tour="filtros-finanzas" className="card-luxury rounded-2xl p-4 md:p-5">
         <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">

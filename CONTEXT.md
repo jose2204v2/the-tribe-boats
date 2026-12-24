@@ -186,6 +186,66 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0057 — Desbloqueo de `/dashboard/finanzas`, caché de sesión, carga
+  paralela del dashboard y fix crítico de los triggers de historial/checklist —
+  2026-12-23** (vigente; migración `0055` aplicada en Supabase):
+  - **Cuelgue infinito de `/dashboard/finanzas`**: `cargar()` en
+    `app/dashboard/finanzas/page.tsx` hacía `await` de varias consultas sin
+    `try/catch`, así que cualquier error (o la consulta de `usuarios`) dejaba
+    `cargando = true` para siempre y la pantalla en «Cargando…».
+    Ahora todo el cuerpo va en `try/catch/finally` con `setCargando(false)` en
+    el `finally`; `usuarios` se suma al `Promise.all` principal; los `error` de
+    PostgREST se acumulan en `setError`; `Gasto`/`PagoEmpleado` se tipan con
+    `Pick<>` (ya no `select('*')`); se distingue sesión caducada de falta de
+    permiso; bloque `avisoError` con `role="alert"` y botón «Reintentar»
+    (ancla `data-seccion-tour="reintentar-finanzas"`, presente en la rama sin
+    permiso y en la principal). El botón hace `setCargando(true)` antes de
+    relanzar `cargar()` para que el spinner se vea durante la recarga.
+  - **Caché por petición**: `app/actions/sesion.ts` separa
+    `resolverContextoSesion()` de `contextoDeLaPeticion = cache(resolverContextoSesion)`;
+    `obtenerContextoSesion()` y `obtenerContextoConGuard()` delegan en ella (una
+    sola tanda de consultas de sesión por request). `utils/server.ts` envuelve
+    `createClient` en `cache()`.
+  - **Carga paralela del dashboard**: `app/dashboard/page.tsx` lanza todas sus
+    consultas en un solo `Promise.all` y se añade `app/dashboard/loading.tsx`
+    (esqueleto inmediato en la navegación).
+  - **Pass de rendimiento en loaders cliente** (sin `select('*')` en las cargas
+    principales y `setLoading(false)` garantizado con `finally`):
+    `clients/page.tsx` (columnas explícitas en `clientes`, `empresas` dentro de
+    la ronda principal), `reservations/page.tsx` (`Payment` → `Pick<pagos>` con
+    `reserva_id|status|amount`, `empresas` en el `Promise.all`),
+    `proposals/page.tsx` (`empresas` en el `Promise.all` + `try/catch/finally`),
+    `calendar/page.tsx` (`fetchBoats` con `try/catch/finally`).
+  - **Tutorial sincronizado**: paso `reintentar-carga` (ES/EN) en la sección
+    `/dashboard/finanzas` de `utils/tutoriales-seccion.ts`; sin
+    `prepararSelector` porque el ancla solo existe cuando hay error (comentario
+    en el propio archivo).
+  - **FIX CRÍTICO DE BD — `0055_fix_guards_es_historica_multitabla.sql`**: la
+    `0052` dejó en `private.fn_movimiento_historial()` y
+    `private.fn_sync_checklist_reserva()` el guard
+    `if tg_table_name = 'reservas' and coalesce(new.es_historica, false)`. Ambas
+    funciones son **multi-tabla** (triggers en `reservas`, `pagos`,
+    `comisiones`, `comision_abonos` y `reservas`, `lineas_reserva`), y en
+    PL/pgSQL `new.es_historica` se compila contra la tabla que dispara el
+    trigger: en el resto de tablas abortaba con
+    `42703 record "new" has no field "es_historica"`. Consecuencia real:
+    **fallaban** `INSERT INTO pagos` (cobrar depósito/saldo),
+    `comisiones`, `comision_abonos` y `lineas_reserva` (añadir extras). La
+    `0055` sustituye el acceso directo por
+    `coalesce((to_jsonb(new) ->> 'es_historica')::boolean, false)`, seguro en
+    cualquier tabla, y actualiza los `COMMENT`. Lo detectó la verificación SQL
+    del flujo; el gate de build no lo ve.
+  - **Verificación en vivo del flujo (Supabase MCP, `BEGIN…ROLLBACK`, nada
+    persistido)** — todos los chequeos en verde: propuesta de agencia sobre
+    barco de Marc + TBC viva y TBC caducada (1/1), `reservas_externas`
+    (`origen = webhook`, `estado = tbc`) enlazada a la propuesta con
+    `moneda = GBP`, alta manual 2027 + `reserva_contratos` con
+    `firmado_externamente = true` + `pagos` → **1 pago y 2 movimientos de
+    historial** (antes el `INSERT` en `pagos` abortaba), reserva histórica 2024
+    con **0 movimientos y 0 checklist items** (guard 0052 sigue cumpliendo),
+    ingresos 2027 = 1800, históricas 2024 = 1 fila / 2500, gasto julio 2027 en
+    `gastos_empresa` (importe 120.50), flota del armador = 8 barcos,
+    `comisiones_ledger()` ejecuta sin error.
 - **Bloque 0056 — Alta manual e importación con service role de punta a punta y
   gate de armador sin depender de la empresa activa — 2026-12-23**
   (vigente; migración `0054` aplicada en Supabase):
@@ -366,6 +426,15 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0057 en vivo (finanzas + pagos)**: entrar como `marc.armador@boatingibiza.test`
+  y abrir `/dashboard/finanzas`: debe cargar sin quedarse en «Cargando…», con
+  selector de año, «Incluir históricas», ingresos/gastos y aviso + «Reintentar»
+  si se fuerza un error. Además, **volver a probar un cobro** (depósito o saldo
+  desde la reserva) y añadir un extra: con la `0055` aplicada ya no deben
+  aparecer los `42703 record "new" has no field "es_historica"` (antes fallaban
+  `pagos`, `comisiones`, `comision_abonos` y `lineas_reserva`). Si existe otro
+  entorno Supabase (staging/producción), aplicarle también
+  `supabase/migrations/0055_fix_guards_es_historica_multitabla.sql`.
 - **0056 en vivo (alta manual Marc)**: entrar como `marc.armador@boatingibiza.test`
   (puesto `coordinador` + membresía armadora) y guardar un alta manual con fecha
   dentro de un tramo 2027 y una importación histórica; confirmar que el

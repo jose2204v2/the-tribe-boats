@@ -69,6 +69,16 @@ export default async function DashboardPage() {
   const empresaId = empresa.empresaId;
   const hoy = hoyMadrid();
 
+  // Próximas salidas visibles para la empresa activa (RLS aplica). Se lanza ya
+  // para que viaje en paralelo con los bloques de KPI y no sume una ronda extra.
+  const proximasPromise = supabase
+    .from('reservas')
+    .select('id, fecha, clave_franja, status, barco_id, cliente_id')
+    .gte('fecha', hoy)
+    .neq('status', 'cancelada')
+    .order('fecha', { ascending: true })
+    .limit(6);
+
   const esArmador = tieneTipo(empresa, 'armador');
   const esAgencia = tieneTipo(empresa, 'agencia');
   const esProveedor = tieneTipo(empresa, 'proveedor_servicios');
@@ -84,10 +94,14 @@ export default async function DashboardPage() {
   let accion = { href: '/dashboard/reservations', label: 'Ver reservas' };
 
   if (esArmador) {
-    const { data: barcos } = await supabase
-      .from('barcos')
-      .select('id, activo')
-      .eq('empresa_id', empresaId);
+    const [{ data: barcos }, { data: comisiones }] = await Promise.all([
+      supabase.from('barcos').select('id, activo').eq('empresa_id', empresaId),
+      supabase
+        .from('comisiones')
+        .select('commission_amount')
+        .eq('owner_id', empresaId)
+        .in('estado', ['pendiente', 'pagada_armador']),
+    ]);
 
     const barcoIds = (barcos ?? []).map((barco) => barco.id);
     const activos = (barcos ?? []).filter((barco) => barco.activo !== false).length;
@@ -103,12 +117,6 @@ export default async function DashboardPage() {
       : { data: [] };
 
     const salidasHoy = (reservasFlota ?? []).filter((reserva) => reserva.fecha === hoy).length;
-
-    const { data: comisiones } = await supabase
-      .from('comisiones')
-      .select('commission_amount')
-      .eq('owner_id', empresaId)
-      .in('estado', ['pendiente', 'pagada_armador']);
 
     const pendienteLiquidar = (comisiones ?? []).reduce(
       (total, comision) => total + Number(comision.commission_amount ?? 0),
@@ -143,33 +151,35 @@ export default async function DashboardPage() {
   // Una empresa puede ser agencia y armador a la vez (v3 §3.1): se suman ambos
   // bloques de KPI en lugar de elegir uno solo.
   if (esAgencia) {
-    const { data: leads } = await supabase
-      .from('leads')
-      .select('id, status')
-      .eq('agencia_id', empresaId);
+    const [
+      { data: leads },
+      { data: clientesAgencia },
+      { data: tbc },
+      { data: propuestas },
+      { data: comisiones },
+    ] = await Promise.all([
+      supabase.from('leads').select('id, status').eq('agencia_id', empresaId),
+      supabase.from('clientes').select('id').eq('agencia_propietaria_id', empresaId),
+      supabase
+        .from('disponibilidad')
+        .select('id')
+        .eq('estado', 'tbc')
+        .eq('agencia_reservada_id', empresaId)
+        .gt('expires_at', new Date().toISOString()),
+      supabase.from('propuestas').select('id').eq('agencia_id', empresaId),
+      supabase
+        .from('comisiones')
+        .select('commission_amount')
+        .eq('agency_id', empresaId)
+        .in('estado', ['pendiente', 'pagada_armador']),
+    ]);
 
     leadsActivos = (leads ?? []).filter((lead) => {
       const estado = (lead.status ?? '').toLowerCase();
       return !['convertido', 'perdido', 'cerrado'].includes(estado);
     }).length;
 
-    const { data: clientesAgencia } = await supabase
-      .from('clientes')
-      .select('id')
-      .eq('agencia_propietaria_id', empresaId);
     clientesCrm = clientesAgencia?.length ?? 0;
-
-    const { data: tbc } = await supabase
-      .from('disponibilidad')
-      .select('id')
-      .eq('estado', 'tbc')
-      .eq('agencia_reservada_id', empresaId)
-      .gt('expires_at', new Date().toISOString());
-
-    const { data: propuestas } = await supabase
-      .from('propuestas')
-      .select('id')
-      .eq('agencia_id', empresaId);
 
     const propuestaIds = (propuestas ?? []).map((propuesta) => propuesta.id);
 
@@ -180,12 +190,6 @@ export default async function DashboardPage() {
     const confirmadas = (reservasAgencia ?? []).filter((reserva) =>
       ['confirmada', 'en_curso', 'completada'].includes(reserva.status ?? '')
     ).length;
-
-    const { data: comisiones } = await supabase
-      .from('comisiones')
-      .select('commission_amount')
-      .eq('agency_id', empresaId)
-      .in('estado', ['pendiente', 'pagada_armador']);
 
     const porCobrar = (comisiones ?? []).reduce(
       (total, comision) => total + Number(comision.commission_amount ?? 0),
@@ -269,38 +273,34 @@ export default async function DashboardPage() {
   }
 
   // Próximas salidas visibles para la empresa activa (RLS aplica)
-  const { data: proximas } = await supabase
-    .from('reservas')
-    .select('id, fecha, clave_franja, status, barco_id, cliente_id')
-    .gte('fecha', hoy)
-    .neq('status', 'cancelada')
-    .order('fecha', { ascending: true })
-    .limit(6);
+  const { data: proximas } = await proximasPromise;
 
   const barcoIdsProx = Array.from(
     new Set((proximas ?? []).map((r) => r.barco_id).filter((id): id is string => Boolean(id)))
   );
 
-  const { data: barcosProx } = barcoIdsProx.length
-    ? await supabase.from('barcos').select('id, nombre').in('id', barcoIdsProx)
-    : { data: [] };
-
   // El titular solo se muestra a la agencia dueña del cliente (v3 §3.3).
+  const clienteIds = esAgencia
+    ? Array.from(
+        new Set((proximas ?? []).map((r) => r.cliente_id).filter((id): id is string => Boolean(id)))
+      )
+    : [];
+
+  const [{ data: barcosProx }, { data: clientesProx }] = await Promise.all([
+    barcoIdsProx.length
+      ? supabase.from('barcos').select('id, nombre').in('id', barcoIdsProx)
+      : Promise.resolve({ data: [] as { id: string; nombre: string }[] }),
+    clienteIds.length
+      ? supabase.from('clientes').select('id, nombre, apellidos').in('id', clienteIds)
+      : Promise.resolve({
+          data: [] as { id: string; nombre: string; apellidos: string | null }[],
+        }),
+  ]);
+
   const titulares = new Map<string, string>();
-  if (esAgencia) {
-    const clienteIds = Array.from(
-      new Set((proximas ?? []).map((r) => r.cliente_id).filter((id): id is string => Boolean(id)))
-    );
-    if (clienteIds.length > 0) {
-      const { data: clientes } = await supabase
-        .from('clientes')
-        .select('id, nombre, apellidos')
-        .in('id', clienteIds);
-      (clientes ?? []).forEach((cliente) =>
-        titulares.set(cliente.id, [cliente.nombre, cliente.apellidos].filter(Boolean).join(' '))
-      );
-    }
-  }
+  (clientesProx ?? []).forEach((cliente) =>
+    titulares.set(cliente.id, [cliente.nombre, cliente.apellidos].filter(Boolean).join(' '))
+  );
 
   const salidas: SalidaProxima[] = (proximas ?? []).map((reserva) => ({
     id: reserva.id,

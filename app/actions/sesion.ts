@@ -1,5 +1,6 @@
 'use server';
 
+import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
@@ -39,7 +40,7 @@ const uuidSchema = z
  * - La empresa activa vive en la cookie `empresa_activa_id`; si no existe o ya no
  *   es válida se usa la principal (agencia → armador → resto).
  */
-export async function obtenerContextoSesion(): Promise<ContextoSesion | null> {
+async function resolverContextoSesion(): Promise<ContextoSesion | null> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -115,6 +116,19 @@ export async function obtenerContextoSesion(): Promise<ContextoSesion | null> {
     empresaActiva,
     nivelAgente: empresaActiva?.nivelAgente ?? 'simple',
   };
+}
+
+/**
+ * Contexto de sesión memoizado **por petición** con `cache()` de React: el
+ * layout del dashboard, el `layout.tsx` del segmento y la propia página
+ * comparten una sola llamada a `auth.getUser()`, `vincular_perfil()` y
+ * `mi_contexto_empresas()` dentro del mismo render. Cada petición nueva vuelve
+ * a resolverlo (no hay caché entre usuarios ni entre navegaciones).
+ */
+const contextoDeLaPeticion = cache(resolverContextoSesion);
+
+export async function obtenerContextoSesion(): Promise<ContextoSesion | null> {
+  return contextoDeLaPeticion();
 }
 
 /**

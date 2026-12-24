@@ -189,48 +189,49 @@ export default function ProposalsPage() {
   );
 
   const fetchData = useCallback(async () => {
-    const [propRes, cliRes, boatRes, ratesRes, tbcRes, accesoWhatsapp, accesoFlotaActual] = await Promise.all([
-      supabase.from("propuestas").select(`*, clientes (nombre, apellidos, phone), barcos (nombre)`).order("created_at", { ascending: false }),
-      supabase.from("clientes").select("id, nombre, apellidos"),
-      supabase.from("barcos").select("id, nombre, imagenes"),
-      supabase.from("tarifas").select(`*, temporadas (name, start_date, end_date)`),
-      supabase
-        .from("disponibilidad")
-        .select("id, barco_id, fecha, clave_franja, expires_at")
-        .eq("estado", "tbc")
-        .gte("fecha", new Date().toISOString().split("T")[0]),
-      obtenerAccesoWhatsapp(),
-      obtenerAccesoVisibilidadFlota()
-    ]);
+    try {
+      const [propRes, cliRes, boatRes, ratesRes, tbcRes, accesoWhatsapp, accesoFlotaActual, empRes] = await Promise.all([
+        supabase.from("propuestas").select(`*, clientes (nombre, apellidos, phone), barcos (nombre)`).order("created_at", { ascending: false }),
+        supabase.from("clientes").select("id, nombre, apellidos"),
+        supabase.from("barcos").select("id, nombre, imagenes"),
+        supabase.from("tarifas").select(`*, temporadas (name, start_date, end_date)`),
+        supabase
+          .from("disponibilidad")
+          .select("id, barco_id, fecha, clave_franja, expires_at")
+          .eq("estado", "tbc")
+          .gte("fecha", new Date().toISOString().split("T")[0]),
+        obtenerAccesoWhatsapp(),
+        obtenerAccesoVisibilidadFlota(),
+        // 0049: nombres de las agencias colaboradoras para la pastilla de origen.
+        // La RLS (`empresas_colaboradora_flota_select`) solo devuelve las empresas
+        // con acuerdo o actividad en la flota del armador; viaja en la misma ronda.
+        supabase.from("empresas").select("id, nombre"),
+      ]);
 
-    // 0049: nombres de las agencias colaboradoras para la pastilla de origen.
-    // La RLS (`empresas_colaboradora_flota_select`) solo devuelve las empresas
-    // con acuerdo o actividad en la flota del armador.
-    setAccesoFlota(accesoFlotaActual);
-    if (accesoFlotaActual.modoFlota) {
-      const { data: empData } = await supabase.from("empresas").select("id, nombre");
-      setNombresEmpresas(mapaNombresEmpresas(empData));
-    } else {
-      setNombresEmpresas({});
+      setAccesoFlota(accesoFlotaActual);
+      setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empRes.data) : {});
+
+      if (propRes.error) setError(propRes.error.message);
+      else setProposals(propRes.data || []);
+
+      if (cliRes.data) setClients(cliRes.data);
+      if (boatRes.data) setBoats(boatRes.data);
+      if (ratesRes.data) setRates(ratesRes.data as Rate[]);
+
+      const tbcMap: Record<string, { id: string; expiresAt: string | null }> = {};
+      (tbcRes.data || []).forEach((t) => {
+        tbcMap[tbcKey(t.barco_id, t.fecha, t.clave_franja)] = { id: t.id, expiresAt: t.expires_at };
+      });
+      setTbcPorFranja(tbcMap);
+
+      setPuedeChatWhatsapp(accesoWhatsapp.puedeVer);
+      setEmpresaWhatsappId(accesoWhatsapp.empresaId);
+      await fetchUnreadCounts(accesoWhatsapp.empresaId, propRes.data || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al cargar propuestas");
+    } finally {
+      setLoading(false);
     }
-
-    if (propRes.error) setError(propRes.error.message);
-    else setProposals(propRes.data || []);
-
-    if (cliRes.data) setClients(cliRes.data);
-    if (boatRes.data) setBoats(boatRes.data);
-    if (ratesRes.data) setRates(ratesRes.data as Rate[]);
-
-    const tbcMap: Record<string, { id: string; expiresAt: string | null }> = {};
-    (tbcRes.data || []).forEach((t) => {
-      tbcMap[tbcKey(t.barco_id, t.fecha, t.clave_franja)] = { id: t.id, expiresAt: t.expires_at };
-    });
-    setTbcPorFranja(tbcMap);
-
-    setPuedeChatWhatsapp(accesoWhatsapp.puedeVer);
-    setEmpresaWhatsappId(accesoWhatsapp.empresaId);
-    await fetchUnreadCounts(accesoWhatsapp.empresaId, propRes.data || []);
-    setLoading(false);
   }, [supabase, fetchUnreadCounts]);
 
   useEffect(() => {

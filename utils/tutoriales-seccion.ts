@@ -909,6 +909,15 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "Cada pago con su estado: pendiente (puedes marcarlo pagado o cancelarlo), pagado o cancelado. Los pagos también aparecen en el historial de cada trabajador.",
       "Each payment with its state: pending (you can mark it paid or cancel it), paid or cancelled. Payments also appear in each worker's history.",
     ),
+    paso(
+      "reintentar-carga",
+      "Aviso de error y botón Reintentar",
+      "Error notice & Retry button",
+      "Si la carga falla (red, permisos o sesión caducada) la pantalla ya no se queda «Cargando»: muestra el motivo en rojo y un botón «Reintentar» que repite las consultas del periodo sin recargar la página. Si el aviso habla de sesión, vuelve a iniciar sesión.",
+      "If loading fails (network, permissions or an expired session) the screen no longer stays on «Loading»: it shows the reason in red plus a «Retry» button that re-runs the period queries without reloading the page. If the notice mentions the session, sign in again.",
+      // Sin `prepararSelector`: el ancla solo existe cuando hay error, así que
+      // el paso se muestra centrado en una carga normal y enfoca el botón si falla.
+    ),
   ],
   "/dashboard/whatsapp": [
     paso(

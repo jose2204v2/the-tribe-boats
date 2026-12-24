@@ -45,7 +45,9 @@ type Reservation = Row<"reservas"> & {
   /** 0049: propuesta de origen, para etiquetar la agencia que la trajo. */
   propuestas: { agencia_id: string | null } | null;
 };
-type Payment = Row<"pagos">;
+// La tabla solo necesita estos campos: el depósito/saldo pendiente se calcula
+// con los pagos completados de la reserva (antes se traía la fila entera).
+type Payment = Pick<Row<"pagos">, "reserva_id" | "status" | "amount">;
 type Passenger = Row<"pasajeros">;
 type Task = Row<"tareas">;
 type Extra = Row<"extras">;
@@ -185,23 +187,20 @@ export default function ReservationsPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [resRes, payRes, accesoFlotaActual] = await Promise.all([
+      const [resRes, payRes, accesoFlotaActual, empRes] = await Promise.all([
         supabase.from("reservas").select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`).order("fecha", { ascending: true }),
-        supabase.from("pagos").select("*"),
-        obtenerAccesoVisibilidadFlota()
+        supabase.from("pagos").select("reserva_id, status, amount"),
+        obtenerAccesoVisibilidadFlota(),
+        // 0049: nombres de agencias colaboradoras para la pastilla de origen.
+        // Viaja en la misma ronda: la RLS de `empresas` ya filtra lo que toca.
+        supabase.from("empresas").select("id, nombre"),
       ]);
       if (resRes.error) throw resRes.error;
       if (payRes.error) throw payRes.error;
       setReservations(resRes.data || []);
       setPayments(payRes.data || []);
-      // 0049: nombres de agencias colaboradoras para la pastilla de origen.
       setAccesoFlota(accesoFlotaActual);
-      if (accesoFlotaActual.modoFlota) {
-        const { data: empData } = await supabase.from("empresas").select("id, nombre");
-        setNombresEmpresas(mapaNombresEmpresas(empData));
-      } else {
-        setNombresEmpresas({});
-      }
+      setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empRes.data) : {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al cargar datos");
     } finally {
