@@ -1,24 +1,20 @@
 'use server';
 
-import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
-import { createClient } from '@/utils/server';
+import { obtenerContextoSesionLectura, resolverContextoSesion } from '@/utils/sesion-servidor';
 import {
   CABECERA_RUTA,
   COOKIE_EMPRESA_ACTIVA,
   esModoFlotaGlobal,
-  ordenarMembresias,
   puedeVerFichaVip,
   puedeVerWhatsapp,
   resolverAccesoRuta,
   type AccesoVisibilidadFlota,
   type ContextoSesion,
-  type MembresiaEmpresa,
   type NivelAgente,
-  type TipoEmpresa,
 } from '@/utils/sesion';
 
 const uuidSchema = z
@@ -29,106 +25,20 @@ const uuidSchema = z
   );
 
 /**
- * Contexto multiempresa del usuario autenticado (v3 §3.1–§3.3).
+ * Contexto de sesión **sin `cache()` de React**.
  *
- * - Llama siempre a `vincular_perfil()`: es idempotente, fusiona perfiles
- *   duplicados por email y crea el perfil si falta, así un `auth_id` mal
- *   enlazado no deja el menú sin empresa (migraciones 0014–0017).
- * - El contexto llega de la RPC `mi_contexto_empresas()` (SECURITY DEFINER), no
- *   de un embed de PostgREST: una sola llamada, sin depender del RLS de
- *   `empresas` y sin `data` vacío silencioso.
- * - La empresa activa vive en la cookie `empresa_activa_id`; si no existe o ya no
- *   es válida se usa la principal (agencia → armador → resto).
+ * Es la variante que invocan las Server Actions y mutaciones (también las de
+ * `/dashboard/finanzas`, `app/actions/finanzas.ts` y cualquier componente
+ * `"use client"`): `cache()` solo es válido dentro de un render de servidor y,
+ * fuera de él (una Server Action lanzada desde el cliente), lanza el
+ * `Minified React error #441`.
+ *
+ * Para leer el contexto dentro de Server Components (`layout.tsx` / `page.tsx`)
+ * usa `obtenerContextoSesionLectura()` de `@/utils/sesion-servidor`, que sí va
+ * memoizada por petición con `cache()`.
  */
-async function resolverContextoSesion(): Promise<ContextoSesion | null> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  // 1. Auto-vinculación del perfil (idempotente).
-  const { data: vinculado, error: errorVinculo } = await supabase.rpc('vincular_perfil');
-  if (errorVinculo) {
-    console.error('vincular_perfil:', errorVinculo.message);
-  }
-  const usuarioVinculado = typeof vinculado === 'string' ? vinculado : null;
-
-  // 2. Contexto de empresas en una sola RPC.
-  const { data: filasContexto, error: errorContexto } =
-    await supabase.rpc('mi_contexto_empresas');
-  if (errorContexto) {
-    console.error('mi_contexto_empresas:', errorContexto.message);
-  }
-
-  const filas = filasContexto ?? [];
-  const usuarioId = usuarioVinculado ?? filas[0]?.usuario_id ?? null;
-  if (!usuarioId) return null;
-
-  const { data: perfil } = await supabase
-    .from('usuarios')
-    .select('id, first_name, last_name, email, role, avatar_url, idioma')
-    .eq('id', usuarioId)
-    .maybeSingle();
-
-  const membresias: MembresiaEmpresa[] = filas.flatMap((fila) => {
-    if (!fila.empresa_id || !fila.empresa_nombre) return [];
-
-    const permisos =
-      fila.permisos && typeof fila.permisos === 'object' && !Array.isArray(fila.permisos)
-        ? (fila.permisos as unknown as Record<string, boolean>)
-        : {};
-
-    return [
-      {
-        membresiaId: fila.membresia_id ?? '',
-        empresaId: fila.empresa_id,
-        empresaNombre: fila.empresa_nombre,
-        tipos: (fila.tipos ?? []) as TipoEmpresa[],
-        puesto: fila.puesto,
-        permisos,
-        activo: fila.activo ?? true,
-        nivelAgente: (fila.nivel_agente === 'vip' ? 'vip' : 'simple') as NivelAgente,
-      },
-    ];
-  });
-
-  const ordenadas = ordenarMembresias(membresias);
-  const cookieStore = await cookies();
-  const empresaCookie = cookieStore.get(COOKIE_EMPRESA_ACTIVA)?.value ?? null;
-
-  const empresaActiva =
-    ordenadas.find((m) => m.empresaId === empresaCookie) ?? ordenadas[0] ?? null;
-
-  const nombrePerfil = [perfil?.first_name, perfil?.last_name].filter(Boolean).join(' ');
-
-  return {
-    usuarioId,
-    nombre: nombrePerfil || perfil?.email || user.email || 'Usuario',
-    email: perfil?.email ?? user.email ?? null,
-    rol: perfil?.role ?? 'cliente',
-    esAdminPlataforma: perfil?.role === 'admin',
-    avatarUrl: perfil?.avatar_url ?? null,
-    idioma: (perfil?.idioma === 'en' ? 'en' : 'es') as 'es' | 'en',
-    membresias: ordenadas,
-    empresaActivaId: empresaActiva?.empresaId ?? null,
-    empresaActiva,
-    nivelAgente: empresaActiva?.nivelAgente ?? 'simple',
-  };
-}
-
-/**
- * Contexto de sesión memoizado **por petición** con `cache()` de React: el
- * layout del dashboard, el `layout.tsx` del segmento y la propia página
- * comparten una sola llamada a `auth.getUser()`, `vincular_perfil()` y
- * `mi_contexto_empresas()` dentro del mismo render. Cada petición nueva vuelve
- * a resolverlo (no hay caché entre usuarios ni entre navegaciones).
- */
-const contextoDeLaPeticion = cache(resolverContextoSesion);
-
 export async function obtenerContextoSesion(): Promise<ContextoSesion | null> {
-  return contextoDeLaPeticion();
+  return resolverContextoSesion();
 }
 
 /**
@@ -180,9 +90,14 @@ export async function cambiarEmpresaActiva(
  *
  * Se usa en los `layout.tsx` de los segmentos protegidos y queda disponible para
  * cualquier página de servidor nueva.
+ *
+ * ⚠️ Solo para **Server Components** (`layout.tsx` / `page.tsx`): lee el
+ * contexto con `obtenerContextoSesionLectura()` (memoizado con `cache()` de
+ * React). Nunca invocarla desde una Server Action ni desde un componente
+ * `"use client"` (React error #441).
  */
 export async function verificarAccesoRuta(ruta: string): Promise<void> {
-  const contexto = await obtenerContextoSesion();
+  const contexto = await obtenerContextoSesionLectura();
   if (!contexto) redirect('/login');
 
   const acceso = resolverAccesoRuta(contexto, ruta);
@@ -195,9 +110,14 @@ export async function verificarAccesoRuta(ruta: string): Promise<void> {
  * pathname— puede bloquear el acceso directo por URL a pantallas de otro rol.
  *
  * Devuelve el contexto ya resuelto para no repetir las RPC de sesión.
+ *
+ * ⚠️ Solo para **Server Components** (`app/dashboard/layout.tsx`): lee el
+ * contexto con `obtenerContextoSesionLectura()`, memoizado por petición. Nunca
+ * invocarla desde una Server Action ni desde un componente `"use client"`
+ * (React error #441).
  */
 export async function obtenerContextoConGuard(): Promise<ContextoSesion> {
-  const contexto = await obtenerContextoSesion();
+  const contexto = await obtenerContextoSesionLectura();
   if (!contexto) redirect('/login');
 
   const ruta = (await headers()).get(CABECERA_RUTA);

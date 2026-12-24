@@ -186,6 +186,38 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0058 — Fix `Minified React error #441` en `/dashboard/finanzas`
+  (sesión sin `cache()` en Server Actions) — 2026-12-24** (vigente):
+  - **Causa**: el commit `50a3b34` envolvió en `cache()` de React
+    `obtenerContextoSesion()` (`app/actions/sesion.ts`, vía
+    `contextoDeLaPeticion = cache(resolverContextoSesion)`) y `createClient`
+    (`utils/server.ts`). `cache()` solo es válido dentro de un render de
+    servidor: al abrir `/dashboard/finanzas` (página `"use client"` que llama a
+    la Server Action `obtenerContextoSesion()` en su `useEffect`) y en cualquier
+    mutación (`app/actions/finanzas.ts` y resto) la función memoizada se
+    ejecutaba fuera de un render y React lanzaba `Minified React error #441`.
+  - **Nuevo `utils/sesion-servidor.ts`** (`import 'server-only'`): aloja la
+    función base `resolverContextoSesion()` **sin `cache()`** (la que invocan
+    Server Actions, mutaciones, Route Handlers y componentes `"use client"`) y
+    expone `obtenerContextoSesionLectura = cache(resolverContextoSesion)` para
+    lectura **solo** en Server Components (`layout.tsx` / `page.tsx`).
+  - **`app/actions/sesion.ts`**: `obtenerContextoSesion()` delega en la base sin
+    `cache()` (la usan `app/actions/*`, `app/api/**` y los clientes
+    `"use client"`); `verificarAccesoRuta()` y `obtenerContextoConGuard()` —solo
+    invocadas por `layout.tsx`— leen con `obtenerContextoSesionLectura()`;
+    `obtenerAccesoFichaVip()`, `obtenerAccesoWhatsapp()` y
+    `obtenerAccesoVisibilidadFlota()` (llamadas desde `proposals/page.tsx`,
+    `clients/page.tsx` y `reservations/page.tsx`, todas `"use client"`) siguen
+    con la base sin `cache()`.
+  - **`utils/server.ts`**: `createClient()` vuelve a ser una función normal
+    **sin `cache()`** (la usan todas las Server Actions y mutaciones).
+  - **Server Components** que leen sesión pasan a `obtenerContextoSesionLectura`:
+    `app/dashboard/page.tsx`, `app/dashboard/admin/page.tsx`,
+    `app/dashboard/admin/layout.tsx`, `app/dashboard/mecanico/page.tsx` y
+    `app/dashboard/boats/[id]/ficha-vip/page.tsx` (comparten la lectura
+    memoizada con `obtenerContextoConGuard()` del layout del dashboard).
+  - **Gate**: `scripts/_gate-build.cmd` → `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+    `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 - **Bloque 0057 — Desbloqueo de `/dashboard/finanzas`, caché de sesión, carga
   paralela del dashboard y fix crítico de los triggers de historial/checklist —
   2026-12-23** (vigente; migración `0055` aplicada en Supabase):
@@ -201,11 +233,11 @@ tarea.
     (ancla `data-seccion-tour="reintentar-finanzas"`, presente en la rama sin
     permiso y en la principal). El botón hace `setCargando(true)` antes de
     relanzar `cargar()` para que el spinner se vea durante la recarga.
-  - **Caché por petición**: `app/actions/sesion.ts` separa
-    `resolverContextoSesion()` de `contextoDeLaPeticion = cache(resolverContextoSesion)`;
-    `obtenerContextoSesion()` y `obtenerContextoConGuard()` delegan en ella (una
-    sola tanda de consultas de sesión por request). `utils/server.ts` envuelve
-    `createClient` en `cache()`.
+  - **Caché por petición** *(retirada en el Bloque 0058 por el React error
+    #441)*: `app/actions/sesion.ts` separó `resolverContextoSesion()` de
+    `contextoDeLaPeticion = cache(resolverContextoSesion)` y `utils/server.ts`
+    envolvió `createClient` en `cache()`. Ese `cache()` rompía las Server
+    Actions lanzadas desde componentes `"use client"`.
   - **Carga paralela del dashboard**: `app/dashboard/page.tsx` lanza todas sus
     consultas en un solo `Promise.all` y se añade `app/dashboard/loading.tsx`
     (esqueleto inmediato en la navegación).
@@ -426,6 +458,11 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0058 en vivo (React #441)**: tras desplegar, abrir `/dashboard/finanzas` en
+  producción como `marc.armador@boatingibiza.test` y confirmar que ya no aparece
+  `Minified React error #441`; probar además una mutación de finanzas (marcar
+  pagado un pago de empleado o crear un gasto) y un cambio de empresa activa
+  desde el menú.
 - **0057 en vivo (finanzas + pagos)**: entrar como `marc.armador@boatingibiza.test`
   y abrir `/dashboard/finanzas`: debe cargar sin quedarse en «Cargando…», con
   selector de año, «Incluir históricas», ingresos/gastos y aviso + «Reintentar»

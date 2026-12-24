@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { obtenerContextoSesion } from "@/app/actions/sesion";
+import { obtenerContextoSesionLectura } from "@/utils/sesion-servidor";
 import { puedeVerFichaVip, tieneTipo, type ContextoSesion } from "@/utils/sesion";
 import { createAdminClient } from "@/utils/supabase-admin";
 import { leerUuidDeRuta } from "@/utils/validacion";
@@ -103,7 +103,7 @@ async function cargarAgenciaVip(
 export default async function FichaVipPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const contexto = await obtenerContextoSesion();
+  const contexto = await obtenerContextoSesionLectura();
   if (!contexto) redirect("/login");
   if (!puedeVerFichaVip(contexto)) redirect("/dashboard");
 

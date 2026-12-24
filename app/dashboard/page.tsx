@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/server';
-import { obtenerContextoSesion } from '@/app/actions/sesion';
+import { obtenerContextoSesionLectura } from '@/utils/sesion-servidor';
 import { esTripulacion, tieneTipo } from '@/utils/sesion';
 import { traducir } from '@/utils/i18n';
 import ResumenDashboard, { type Kpi, type SalidaProxima } from './ResumenDashboard';
@@ -39,7 +39,7 @@ function etiquetaTipos(tipos: string[]): string {
 }
 
 export default async function DashboardPage() {
-  const contexto = await obtenerContextoSesion();
+  const contexto = await obtenerContextoSesionLectura();
   if (!contexto) redirect('/login');
 
   const empresa = contexto.empresaActiva;

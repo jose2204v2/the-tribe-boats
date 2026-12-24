@@ -1,17 +1,18 @@
 import { createServerClient } from '@supabase/ssr'
-import { cache } from 'react'
 import { cookies } from 'next/headers'
 import type { Database } from '@/utils/database.types'
 
 /**
- * Cliente de Supabase para Server Components / Server Actions.
+ * Cliente de Supabase para Server Components, Server Actions y Route Handlers.
  *
- * Va memoizado con `cache()` de React: dentro de la misma petición (layout del
- * dashboard + layout de segmento + página + acciones) se reutiliza una única
- * instancia y se lee `cookies()` una sola vez. No hay caché entre peticiones
- * ni entre usuarios.
+ * Va **sin `cache()` de React**: este helper lo invocan Server Actions y
+ * mutaciones (p. ej. `app/actions/finanzas.ts`, llamado desde el componente
+ * `"use client"` de `/dashboard/finanzas`), donde `cache()` lanza el
+ * `Minified React error #441` al ejecutarse fuera de un render de servidor.
+ * Cada llamada lee `cookies()` y crea un cliente ligero; no hay caché entre
+ * peticiones ni entre usuarios.
  */
-export const createClient = cache(async () => {
+export async function createClient() {
   const cookieStore = await cookies()
 
   return createServerClient<Database>(
@@ -34,4 +35,4 @@ export const createClient = cache(async () => {
       },
     }
   )
-})
+}
