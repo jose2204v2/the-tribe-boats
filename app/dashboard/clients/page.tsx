@@ -41,6 +41,8 @@ import {
 import { obtenerAccesoVisibilidadFlota } from "@/app/actions/sesion";
 import { mapaNombresEmpresas } from "@/utils/origen-flota";
 import type { AccesoVisibilidadFlota } from "@/utils/sesion";
+import { agenteDeNotas, resolverAgente, type AgenteResuelto } from "@/utils/agente";
+import AgenteBadge from "../components/AgenteBadge";
 import OrigenFlotaBadge from "../components/OrigenFlotaBadge";
 
 type Client = {
@@ -64,6 +66,14 @@ type ReservaCliente = {
   status: string | null;
   barco_id: string | null;
   total_price: number;
+  /** 0059: reserva del archivo histórico (importador PDF). */
+  es_historica: boolean;
+  moneda: string;
+  /** Notas del importador: de aquí sale el campo `agente` del histórico. */
+  notas_especiales: string | null;
+  notas_migracion: string | null;
+  /** 0049: propuesta de origen, para saber qué agencia la trajo. */
+  propuestas: { agencia_id: string | null } | null;
 };
 
 type IncidenciaCliente = {
@@ -79,12 +89,81 @@ type IncidenciaCliente = {
 
 type Barco = { id: string; nombre: string };
 
+/** Columnas de `reservas` que pinta el historial del cliente. */
+const COLUMNAS_RESERVA =
+  "id, cliente_id, fecha, clave_franja, status, barco_id, total_price, es_historica, moneda, notas_especiales, notas_migracion, propuestas (agencia_id)";
+
+/** PostgREST corta en 1.000 filas por respuesta. */
+const LOTE_RESERVAS = 1000;
+
+/** Cartera directa: valor por defecto mientras no hay agente resuelto. */
+const AGENTE_DIRECTO: AgenteResuelto = { origen: "directo", nombre: null };
+
+/**
+ * 0061 · Descarga el historial completo de los clientes visibles.
+ *
+ * Un `.in("cliente_id", ids)` con toda la cartera (1.400+ ids) supera la
+ * longitud máxima de URL de PostgREST: la consulta fallaba y el historial
+ * salía vacío. Además PostgREST corta en 1.000 filas. Se pagina por bloques con
+ * `range` y se filtra en memoria, incluidas las reservas históricas
+ * (`es_historica = true`), que antes quedaban fuera del historial.
+ */
+async function descargarReservasDeClientes(
+  supabase: ReturnType<typeof createClient>,
+  idsClientes: Set<string>
+): Promise<{ reservas: ReservaCliente[]; error: string | null }> {
+  const filas: ReservaCliente[] = [];
+
+  for (let desde = 0; ; desde += LOTE_RESERVAS) {
+    const { data, error } = await supabase
+      .from("reservas")
+      .select(COLUMNAS_RESERVA)
+      .not("cliente_id", "is", null)
+      .order("fecha", { ascending: false })
+      .order("id", { ascending: true })
+      .range(desde, desde + LOTE_RESERVAS - 1);
+
+    if (error) return { reservas: filas, error: error.message };
+
+    const lote = (data ?? []) as unknown as ReservaCliente[];
+    filas.push(...lote.filter((fila) => fila.cliente_id && idsClientes.has(fila.cliente_id)));
+    if (lote.length < LOTE_RESERVAS) break;
+  }
+
+  return { reservas: filas, error: null };
+}
+
+/** Agente del cliente: el de su reserva más reciente con `agente`, o su agencia. */
+function resolverAgenteCliente(
+  cliente: Client,
+  reservas: ReservaCliente[],
+  empresasPropias: string[],
+  nombresEmpresas: Record<string, string>
+): AgenteResuelto {
+  for (const reserva of reservas) {
+    const deNotas = agenteDeNotas(reserva.notas_especiales, reserva.notas_migracion);
+    if (deNotas) return deNotas;
+  }
+  return resolverAgente({
+    agenciaClienteId: cliente.agencia_propietaria_id,
+    empresasPropias,
+    nombresEmpresas,
+  });
+}
+
 /** Fecha `YYYY-MM-DD` → `dd/mm/aaaa` (sin depender de la zona horaria). */
 function fechaLegible(fecha: string | null): string {
   if (!fecha) return "—";
   const [anio, mes, dia] = fecha.slice(0, 10).split("-");
   if (!anio || !mes || !dia) return fecha;
   return `${dia}/${mes}/${anio}`;
+}
+
+/** Importe con la moneda de la reserva (`EUR` → `€`). */
+function importeLegible(total: number | null, moneda: string | null): string {
+  const codigo = (moneda ?? "EUR").toUpperCase();
+  const importe = Number(total ?? 0).toLocaleString("es-ES");
+  return `${importe} ${codigo === "EUR" ? "€" : codigo}`;
 }
 
 const etiquetaTipo = (tipo: string): string =>
@@ -145,7 +224,7 @@ export default function ClientsPage() {
 
   const fetchClients = useCallback(async () => {
     try {
-      const [accesoFlotaActual, { data, error }] = await Promise.all([
+      const [accesoFlotaActual, { data, error }, empresasRes] = await Promise.all([
         obtenerAccesoVisibilidadFlota(),
         supabase
           .from("clientes")
@@ -154,6 +233,9 @@ export default function ClientsPage() {
             "id, nombre, apellidos, email, phone, proveniencia, proveniencia_detalle, referido_por, agencia_propietaria_id"
           )
           .order("nombre", { ascending: true }),
+        // 0061: el nombre de la empresa se reutiliza como agente cuando el
+        // cliente viene de una agencia colaboradora.
+        supabase.from("empresas").select("id, nombre"),
       ]);
 
       if (error) {
@@ -163,41 +245,36 @@ export default function ClientsPage() {
 
       // 0049: nombres de agencias colaboradoras para la pastilla de origen.
       setAccesoFlota(accesoFlotaActual);
+      setNombresEmpresas(mapaNombresEmpresas(empresasRes.data));
 
       const cartera = (data || []) as Client[];
       setClients(cartera);
 
-      const ids = cartera.map((cliente) => cliente.id);
+      const idsClientes = new Set(cartera.map((cliente) => cliente.id));
 
-      if (ids.length > 0) {
+      if (idsClientes.size > 0) {
         // Historial de reservas y contratiempos por cliente (Bloque 2, v3 §8 y §10).
-        // `empresas` (0049) viaja en la misma ronda en vez de esperar a solas.
-        const [reservasRes, incidenciasRes, propuestasRes, empresasRes] = await Promise.all([
-          supabase
-            .from("reservas")
-            .select("id, cliente_id, fecha, clave_franja, status, barco_id, total_price")
-            .in("cliente_id", ids)
-            .order("fecha", { ascending: false }),
+        // 0061: las reservas se paginan sin `.in(cliente_id, …)` (la URL de
+        // PostgREST no admite 1.400+ ids) y también entran las históricas;
+        // propuestas e incidencias se filtran en memoria por los clientes visibles.
+        const [reservasDescarga, incidenciasRes, propuestasRes] = await Promise.all([
+          descargarReservasDeClientes(supabase, idsClientes),
           supabase
             .from("incidencias")
             .select(
               "id, cliente_id, reservation_id, tipo, resolucion, description, created_at, es_fuerza_mayor"
             )
-            .in("cliente_id", ids)
             .order("created_at", { ascending: false }),
-          supabase.from("propuestas").select("cliente_id").in("cliente_id", ids),
-          accesoFlotaActual.modoFlota
-            ? supabase.from("empresas").select("id, nombre")
-            : Promise.resolve({ data: null }),
+          supabase.from("propuestas").select("cliente_id"),
         ]);
 
-        setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empresasRes.data) : {});
+        if (reservasDescarga.error) setError(reservasDescarga.error);
 
-        const reservas = (reservasRes.data ?? []) as ReservaCliente[];
+        const reservas = reservasDescarga.reservas;
 
         const conteoPropuestas: Record<string, number> = {};
         ((propuestasRes.data ?? []) as { cliente_id: string | null }[]).forEach((fila) => {
-          if (!fila.cliente_id) return;
+          if (!fila.cliente_id || !idsClientes.has(fila.cliente_id)) return;
           conteoPropuestas[fila.cliente_id] = (conteoPropuestas[fila.cliente_id] ?? 0) + 1;
         });
         setPropuestasPorCliente(conteoPropuestas);
@@ -214,7 +291,7 @@ export default function ClientsPage() {
         const incidencias = (incidenciasRes.data ?? []) as IncidenciaCliente[];
         const incidenciasPorId: Record<string, IncidenciaCliente[]> = {};
         incidencias.forEach((incidencia) => {
-          if (!incidencia.cliente_id) return;
+          if (!incidencia.cliente_id || !idsClientes.has(incidencia.cliente_id)) return;
           const actuales = incidenciasPorId[incidencia.cliente_id] ?? [];
           actuales.push(incidencia);
           incidenciasPorId[incidencia.cliente_id] = actuales;
@@ -234,11 +311,6 @@ export default function ClientsPage() {
         } else {
           setBarcos([]);
         }
-      } else if (accesoFlotaActual.modoFlota) {
-        const { data: empData } = await supabase.from("empresas").select("id, nombre");
-        setNombresEmpresas(mapaNombresEmpresas(empData));
-      } else {
-        setNombresEmpresas({});
       }
     } finally {
       setLoading(false);
@@ -251,6 +323,22 @@ export default function ClientsPage() {
     const timer = setTimeout(load, 0);
     return () => { active = false; clearTimeout(timer); };
   }, [fetchClients]);
+
+  // 0061: agente visible por cliente (comercial de sus notas, agencia
+  // colaboradora o cartera directa).
+  const agentesPorCliente = useMemo(() => {
+    const empresasPropias = accesoFlota?.empresasPropias ?? [];
+    const mapa: Record<string, AgenteResuelto> = {};
+    clients.forEach((cliente) => {
+      mapa[cliente.id] = resolverAgenteCliente(
+        cliente,
+        reservasPorCliente[cliente.id] ?? [],
+        empresasPropias,
+        nombresEmpresas
+      );
+    });
+    return mapa;
+  }, [clients, reservasPorCliente, accesoFlota, nombresEmpresas]);
 
   const openCreateModal = () => {
     setEditingId(null);
@@ -375,15 +463,16 @@ export default function ClientsPage() {
                 <th className="px-3 py-3 font-medium">{t("comun.nombre-completo")}</th>
                 <th className="px-3 py-3 font-medium">{t("comun.email")}</th>
                 <th className="px-3 py-3 font-medium">{t("comun.telefono")}</th>
+                <th className="px-3 py-3 font-medium">{t("tabla.agente")}</th>
                 <th className="px-3 py-3 font-medium text-right">{t("comunes.acciones")}</th>
               </tr>
             </thead>
             {/* APLICAMOS LA ANIMACIÓN AL TBODY */}
             <AnimatedTableBody className="divide-y divide-white/5">
               {loading ? (
-                <tr><td colSpan={4} className="px-6 py-8 text-center text-slate-400">{t("comun.cargando-clientes")}</td></tr>
+                <tr><td colSpan={5} className="px-6 py-8 text-center text-slate-400">{t("comun.cargando-clientes")}</td></tr>
               ) : clients.length === 0 ? (
-                <tr><td colSpan={4} className="px-6 py-8 text-center text-slate-400">{t("comun.sin-clientes")}</td></tr>
+                <tr><td colSpan={5} className="px-6 py-8 text-center text-slate-400">{t("comun.sin-clientes")}</td></tr>
               ) : (
                 <AnimatePresence>
                   {clients.map((c) => (
@@ -444,6 +533,14 @@ export default function ClientsPage() {
                         <span className="cell-truncate" title={c.email ?? undefined}>{c.email || "—"}</span>
                       </td>
                       <td data-label={t("comun.telefono")} className="px-3 py-3 text-slate-300">{c.phone || "—"}</td>
+                      <td data-label={t("tabla.agente")} className="px-3 py-3">
+                        {/* 0061: agente / responsable del cliente (notas del
+                            histórico, agencia colaboradora o cartera directa). */}
+                        <AgenteBadge
+                          agente={agentesPorCliente[c.id] ?? AGENTE_DIRECTO}
+                          tourId="agente-cliente"
+                        />
+                      </td>
                       <td data-label={t("comunes.acciones")} className="px-3 py-3 text-right opacity-80 group-hover:opacity-100 transition-opacity">
                         <button 
                           data-seccion-tour="historial-cliente"
@@ -606,6 +703,11 @@ export default function ClientsPage() {
                       {incidenciasPorCliente[detalleCliente.id].length} {t("clientes.contratiempos-count")}
                     </span>
                   ) : null}
+                  {/* 0061: agente / responsable del cliente. */}
+                  <AgenteBadge
+                    agente={agentesPorCliente[detalleCliente.id] ?? AGENTE_DIRECTO}
+                    tourId="agente-historial-cliente"
+                  />
                 </div>
               </div>
               <button
@@ -629,27 +731,50 @@ export default function ClientsPage() {
                   </p>
                 ) : (
                   <ul className="space-y-2">
-                    {reservasPorCliente[detalleCliente.id].map((reserva) => (
-                      <li
-                        key={reserva.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5"
-                      >
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-1.5 text-sm font-medium text-white">
-                            <Ship size={13} className="text-slate-400" />
-                            {barcos.find((barco) => barco.id === reserva.barco_id)?.nombre ??
-                              "Barco"}
+                    {reservasPorCliente[detalleCliente.id].map((reserva) => {
+                      // 0061: cada reserva del historial (también las históricas)
+                      // muestra barco, temporada, importe/divisa y agente.
+                      const agenteReserva = resolverAgente({
+                        agenciaPropuestaId: reserva.propuestas?.agencia_id,
+                        agenciaClienteId: detalleCliente.agencia_propietaria_id,
+                        notas: [reserva.notas_especiales, reserva.notas_migracion],
+                        empresasPropias: accesoFlota?.empresasPropias ?? [],
+                        nombresEmpresas,
+                      });
+                      return (
+                        <li
+                          key={reserva.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5"
+                        >
+                          <span className="min-w-0">
+                            <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-white">
+                              <Ship size={13} className="shrink-0 text-slate-400" />
+                              {barcos.find((barco) => barco.id === reserva.barco_id)?.nombre ??
+                                "Barco"}
+                              {reserva.es_historica ? (
+                                <span
+                                  title={t("reservas.historica-ayuda")}
+                                  data-seccion-tour="insignia-historica"
+                                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-600"
+                                >
+                                  <History size={9} /> {t("reservas.historica")}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-slate-400">
+                              {fechaLegible(reserva.fecha)} · {reserva.clave_franja} ·{" "}
+                              {importeLegible(reserva.total_price, reserva.moneda)}
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-1">
+                              <AgenteBadge agente={agenteReserva} tourId="agente-historial" />
+                            </span>
                           </span>
-                          <span className="mt-0.5 block text-[11px] text-slate-400">
-                            {fechaLegible(reserva.fecha)} · {reserva.clave_franja} ·{" "}
-                            {Number(reserva.total_price ?? 0).toLocaleString("es-ES")} €
+                          <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                            {(reserva.status ?? "pendiente").replace("_", " ")}
                           </span>
-                        </span>
-                        <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
-                          {(reserva.status ?? "pendiente").replace("_", " ")}
-                        </span>
-                      </li>
-                    ))}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </section>

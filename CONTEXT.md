@@ -188,6 +188,54 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0067 — Acuerdos de agencia firmados con depósito, historial completo
+  del cliente y agente/responsable visible — 2026-12-28** (vigente; solo datos
+  de `acuerdos_agencia` en `yxlciorjqvbsfzbhtrkm` + código de dashboard):
+  - **Datos (`acuerdos_agencia`)**: los 5 acuerdos de las agencias de THE TRIBE
+    (Joel VIP, Request Ibiza, Theo Hughes, Concierge Club, The Ibiza Social
+    Club) quedan **firmados por las dos partes** (`firmado_agencia_el`,
+    `firmado_agencia_por`, `firmado_armador_el`, `firmado_armador_por`) y con
+    `puede_cobrar_deposito = true`. La escritura se hizo con
+    `set local role service_role` porque el trigger `trg_proteger_firmas_acuerdo`
+    bloquea `firmado_*` para cualquier otro rol. Queda `pendientes = 0`; el
+    acuerdo «Marc ↔ IMA Club» está fuera de alcance y no se tocó.
+  - **`utils/agente.ts` (nuevo)**: no existe columna `agente`; se deduce por capas
+    con `resolverAgente({ agenciaPropuestaId, agenciaClienteId, notas,
+    empresasPropias, nombresEmpresas })`: (1) campo `agente` de
+    `notas_especiales` / `notas_migracion` de las reservas históricas
+    (`agenteDeNotas`, vía `parsearCamposNota`), (2) `propuestas.agencia_id` o
+    `clientes.agencia_propietaria_id` cuando es agencia colaboradora, (3) cartera
+    directa. `limpiarNombreAgente` descarta rellenos del importador (`N/A`,
+    `ninguno`, `-`…). Las empresas propias nunca se pintan como agente.
+    Devuelve `AgenteResuelto = { origen: "notas" | "agencia" | "directo",
+    nombre: string | null }`.
+  - **`app/dashboard/components/AgenteBadge.tsx` (nuevo)**: pastilla ámbar
+    (`notas`), violeta (`agencia`) o esmeralda (`directo`), con
+    `data-seccion-tour` propio y `title` traducido (`agente.titulo-*`).
+  - **`utils/i18n.ts`**: `tabla.agente` («Agente» / «Agent») y
+    `agente.titulo-notas | titulo-agencia | titulo-directo` en ES y EN.
+  - **`/dashboard/clients`**: nueva columna **Agente** (cabecera, celda,
+    `colSpan` 4→5 en carga/vacío); `AgenteBadge` en la cabecera del modal y en
+    cada reserva del historial; el modal lista **todas** las reservas del
+    cliente, incluidas las `es_historica = true`, con barco, insignia «Histórica»,
+    fecha, franja, importe en su divisa (`importeLegible`) y agente. Las reservas
+    se descargan paginadas en lotes de 1000 sin `.in("cliente_id", …)` (PostgREST
+    no admite 1.400+ ids en la URL) y se filtran en memoria; `empresas` se carga
+    siempre para resolver nombres de agencia.
+  - **`/dashboard/proposals`**: nueva columna **Agente** (cabecera, celda,
+    `colSpan` 6→7), alimentada con `propuestas.agencia_id`; aplica igual a las
+    propuestas en TBC.
+  - **`/dashboard/reservations`**: nueva columna **Agente** en la tabla operativa
+    y en el archivo histórico (cabecera, celda, `colSpan` 6→7), agente en la
+    ficha de detalle y `clientes (…, agencia_propietaria_id)` en los dos selects.
+    En el archivo el agente ya no se repite en el resumen de cliente: tiene
+    columna propia.
+  - **Tutoriales (`utils/tutoriales-seccion.ts`)**: pasos nuevos
+    `agente-cliente`, `agente-historial-cliente`, `agente-propuesta`,
+    `agente-reserva`, `agente-historica` y `agente-detalle-reserva`, y textos
+    actualizados de `historial-cliente`, `tabla-propuestas`, `tabla-reservas` y
+    `archivo-anual-reservas`.
+  - **Cierre**: gate `scripts/_gate-build.cmd` en verde (`GATE_BUILD_OK`).
 - **Bloque 0066 — Alta real de managers de THE TRIBE y brokers/agencias con
   acuerdo de agencia — 2026-12-28** (vigente; solo datos en
   `yxlciorjqvbsfzbhtrkm`, sin cambios de código):

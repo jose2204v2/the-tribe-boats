@@ -33,8 +33,10 @@ import HistorialMovimientos from "../components/HistorialMovimientos";
 import ChecklistReserva from "../components/ChecklistReserva";
 import { useIdioma } from "../components/IdiomaProvider";
 import OrigenFlotaBadge from "../components/OrigenFlotaBadge";
+import AgenteBadge from "../components/AgenteBadge";
 import { obtenerAccesoVisibilidadFlota } from "@/app/actions/sesion";
 import { mapaNombresEmpresas } from "@/utils/origen-flota";
+import { resolverAgente } from "@/utils/agente";
 import type { AccesoVisibilidadFlota } from "@/utils/sesion";
 import {
   anioActual,
@@ -48,7 +50,13 @@ import { normalizarBusqueda, parsearCamposNota } from "@/utils/notas-historicas"
 type Row<T extends keyof Database["public"]["Tables"]> = Database["public"]["Tables"][T]["Row"];
 
 type Reservation = Row<"reservas"> & {
-  clientes: { nombre: string; apellidos: string; email: string | null } | null;
+  clientes: {
+    nombre: string;
+    apellidos: string;
+    email: string | null;
+    /** 0061: agencia dueña de la ficha, usada como agente si es colaboradora. */
+    agencia_propietaria_id: string | null;
+  } | null;
   barcos: { nombre: string } | null;
   /** 0049: propuesta de origen, para etiquetar la agencia que la trajo. */
   propuestas: { agencia_id: string | null } | null;
@@ -82,7 +90,6 @@ const item = {
 type FilaArchivo = {
   reserva: Reservation;
   campos: { clave: string; etiqueta: string; valor: string }[];
-  agente: string | null;
   ocasion: string | null;
   extras: string | null;
   deposito: string | null;
@@ -106,7 +113,9 @@ async function descargarHistoricas(
     const rango = anio === "todos" ? { desde: "1900-01-01", hasta: "2999-12-31" } : rangoDeAnio(Number(anio));
     const { data, error } = await supabase
       .from("reservas")
-      .select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`)
+      .select(
+        `*, clientes (nombre, apellidos, email, agencia_propietaria_id), barcos (nombre), propuestas (agencia_id)`
+      )
       .eq("es_historica", true)
       .gte("fecha", rango.desde)
       .lte("fecha", rango.hasta)
@@ -272,7 +281,6 @@ export default function ReservationsPage() {
       return {
         reserva,
         campos,
-        agente: valorDe("agente"),
         ocasion: valorDe("ocasion"),
         extras: valorDe("extras"),
         deposito: valorDe("deposito"),
@@ -290,7 +298,9 @@ export default function ReservationsPage() {
         // 0059: la lista operativa solo trae reservas vivas del año elegido.
         supabase
           .from("reservas")
-          .select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`)
+          .select(
+            `*, clientes (nombre, apellidos, email, agencia_propietaria_id), barcos (nombre), propuestas (agencia_id)`
+          )
           .eq("es_historica", false)
           .gte("fecha", rango.desde)
           .lte("fecha", rango.hasta)
@@ -308,7 +318,8 @@ export default function ReservationsPage() {
       setReservations(resRes.data || []);
       setPayments(payRes.data || []);
       setAccesoFlota(accesoFlotaActual);
-      setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empRes.data) : {});
+      // 0061: el nombre de la empresa también se usa como agente de la reserva.
+      setNombresEmpresas(mapaNombresEmpresas(empRes.data));
       setAnios(aniosBd);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al cargar datos");
@@ -775,22 +786,23 @@ export default function ReservationsPage() {
                   <th className="px-3 py-3 font-medium">{t("tabla.barco")}</th>
                   <th className="px-3 py-3 font-medium">{t("tabla.fecha")}</th>
                   <th className="px-3 py-3 font-medium">{t("tabla.total")}</th>
+                  <th className="px-3 py-3 font-medium">{t("tabla.agente")}</th>
                   <th className="px-3 py-3 font-medium">{t("tabla.estado-estado")}</th>
                   <th className="px-3 py-3 font-medium text-right">{t("comunes.acciones")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
                 {cargandoHistoricas ? (
-                  <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("reservas.cargando-historicas")}</td></tr>
+                  <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">{t("reservas.cargando-historicas")}</td></tr>
                 ) : historicasVisibles.length === 0 ? (
-                  <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("reservas.sin-historicas")}</td></tr>
+                  <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">{t("reservas.sin-historicas")}</td></tr>
                 ) : (
-                  historicasVisibles.map(({ reserva: r, agente, ocasion, extras, deposito, saldo }) => {
+                  historicasVisibles.map(({ reserva: r, ocasion, extras, deposito, saldo }) => {
                     const totalPrice = Number(r.total_price) || 0;
-                    const resumenCliente = [
-                      agente ? `Agente: ${agente}` : null,
-                      ocasion ? `Ocasión: ${ocasion}` : null,
-                    ].filter(Boolean).join(" · ");
+                    // 0061: el agente ya no se repite aquí; tiene su propia columna.
+                    const resumenCliente = [ocasion ? `Ocasión: ${ocasion}` : null]
+                      .filter(Boolean)
+                      .join(" · ");
                     const resumenCobro = [
                       deposito ? `Depósito: ${deposito}` : null,
                       saldo ? `Saldo: ${saldo}` : null,
@@ -827,6 +839,19 @@ export default function ReservationsPage() {
                             <div className="text-[10px] text-slate-500 font-normal mt-1">{resumenCobro}</div>
                           )}
                         </td>
+                        <td data-label={t("tabla.agente")} className="px-3 py-3">
+                          {/* 0061: agente anotado en el PDF histórico (`agente: …`). */}
+                          <AgenteBadge
+                            agente={resolverAgente({
+                              agenciaPropuestaId: r.propuestas?.agencia_id,
+                              agenciaClienteId: r.clientes?.agencia_propietaria_id,
+                              notas: [r.notas_especiales, r.notas_migracion],
+                              empresasPropias: accesoFlota?.empresasPropias ?? [],
+                              nombresEmpresas,
+                            })}
+                            tourId="agente-historica"
+                          />
+                        </td>
                         <td data-label="Estado" className="px-3 py-3">
                           <span className={`badge-lux ${
                             r.status === 'pagada' ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400" :
@@ -859,6 +884,7 @@ export default function ReservationsPage() {
                 <th className="px-3 py-3 font-medium">{t("tabla.barco")}</th>
                 <th className="px-3 py-3 font-medium">{t("tabla.fecha")}</th>
                 <th className="px-3 py-3 font-medium">{t("tabla.total")}</th>
+                <th className="px-3 py-3 font-medium">{t("tabla.agente")}</th>
                 <th className="px-3 py-3 font-medium">{t("tabla.estado-estado")}</th>
                 <th className="px-3 py-3 font-medium text-right">{t("comunes.acciones")}</th>
               </tr>
@@ -870,9 +896,9 @@ export default function ReservationsPage() {
               className="divide-y divide-white/5"
             >
               {loading ? (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("reservas.cargar-reservas")}</td></tr>
+                <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">{t("reservas.cargar-reservas")}</td></tr>
               ) : reservations.length === 0 ? (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("comun.sin-reservas")}</td></tr>
+                <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">{t("comun.sin-reservas")}</td></tr>
               ) : (
                 <AnimatePresence>
                   {reservations.map((r) => {
@@ -918,6 +944,19 @@ export default function ReservationsPage() {
                           <div className="text-[10px] text-slate-500 font-normal mt-1">
                             {t("reservas.pagado")}: {totalPaid.toFixed(2)} | {t("reservas.faltan")}: {pending.toFixed(2)}
                           </div>
+                        </td>
+                        <td data-label={t("tabla.agente")} className="px-3 py-3">
+                          {/* 0061: agente / responsable de la reserva. */}
+                          <AgenteBadge
+                            agente={resolverAgente({
+                              agenciaPropuestaId: r.propuestas?.agencia_id,
+                              agenciaClienteId: r.clientes?.agencia_propietaria_id,
+                              notas: [r.notas_especiales, r.notas_migracion],
+                              empresasPropias: accesoFlota?.empresasPropias ?? [],
+                              nombresEmpresas,
+                            })}
+                            tourId="agente-reserva"
+                          />
                         </td>
                         <td data-label="Estado" className="px-3 py-3">
                           <span className={`badge-lux ${
@@ -985,6 +1024,18 @@ export default function ReservationsPage() {
                   <p className="font-bold text-white text-lg">{selectedRes.clientes?.nombre} {selectedRes.clientes?.apellidos}</p>
                   <p className="text-xs text-slate-400 mt-3 mb-1">Barco</p>
                   <p className="font-medium text-blue-400 flex items-center gap-2"><Anchor size={14}/> {selectedRes.barcos?.nombre}</p>
+                  <p className="text-xs text-slate-400 mt-3 mb-1">{t("tabla.agente")}</p>
+                  {/* 0061: agente / responsable también en la ficha de detalle. */}
+                  <AgenteBadge
+                    agente={resolverAgente({
+                      agenciaPropuestaId: selectedRes.propuestas?.agencia_id,
+                      agenciaClienteId: selectedRes.clientes?.agencia_propietaria_id,
+                      notas: [selectedRes.notas_especiales, selectedRes.notas_migracion],
+                      empresasPropias: accesoFlota?.empresasPropias ?? [],
+                      nombresEmpresas,
+                    })}
+                    tourId="agente-detalle-reserva"
+                  />
                 </div>
                 {!selectedRes.es_historica && (
                 <div data-seccion-tour="pase-qr" className="bg-white p-4 rounded-xl flex flex-col items-center justify-center shadow-inner">

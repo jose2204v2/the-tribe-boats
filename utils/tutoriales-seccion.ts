@@ -515,6 +515,13 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "The green «Direct» pill means the proposal came from a company in your fleet; the purple one carries the name of the collaborating agency that brought it. In agency accounts the origin is always the agency itself and the pill is hidden.",
     ),
     paso(
+      "agente-propuesta",
+      "Columna Agente",
+      "Agent column",
+      "La columna Agente dice quién lleva la operación: pastilla ámbar con el agente anotado en la reserva histórica, violeta con la agencia colaboradora que la trajo o esmeralda «Directo» si es cartera propia. Se ve igual en las propuestas en TBC.",
+      "The Agent column tells who runs the deal: an amber pill with the agent noted on the historical booking, a violet one with the collaborating agency that brought it, or an emerald «Direct» pill for your own portfolio. It is shown the same way on TBC proposals.",
+    ),
+    paso(
       "chat-propuesta",
       "Chat de WhatsApp de la propuesta",
       "Proposal WhatsApp chat",
@@ -596,11 +603,25 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "This notice reminds you that the fleet view is for consultation: neither «Add client» nor the edit pencil appears, because creating and editing clients is done from the agency that manages them.",
     ),
     paso(
+      "agente-cliente",
+      "Columna Agente",
+      "Agent column",
+      "Cada cliente muestra quién lo lleva: pastilla ámbar con el agente anotado en sus reservas históricas, violeta con la agencia colaboradora dueña de la ficha o esmeralda «Directo» si es cartera propia.",
+      "Every client shows who runs them: an amber pill with the agent noted on their historical bookings, a violet one with the collaborating agency owning the record, or an emerald «Direct» pill for your own portfolio.",
+    ),
+    paso(
       "historial-cliente",
       "Historial de reservas",
       "Reservation history",
-      "El botón de reloj abre el historial: reservas del cliente con barco, fecha, franja, importe y estado. Aquí confirmas de un vistazo si es un cliente nuevo o un recurrente al que cuidar.",
-      "The clock button opens the history: the client's reservations with boat, date, slot, amount and status. Here you can tell at a glance whether they are new or a repeat client to look after.",
+      "El botón de reloj abre el historial completo: entran todas las reservas del cliente, también las históricas importadas de los PDF (insignia ámbar «Histórica»), con barco, fecha, franja, importe en su divisa y estado. Aquí confirmas de un vistazo si es un cliente nuevo o un recurrente al que cuidar.",
+      "The clock button opens the full history: it includes every reservation of the client, also the historical ones imported from the PDFs (amber «Historical» badge), with boat, date, slot, amount in its currency and status. Here you can tell at a glance whether they are new or a repeat client to look after.",
+    ),
+    paso(
+      "agente-historial-cliente",
+      "Agente en el historial",
+      "Agent in the history",
+      "La cabecera del historial muestra el agente del cliente y cada reserva lleva su propia pastilla: el agente anotado en el PDF histórico si lo hay, la agencia de la propuesta o «Directo». Así sabes a quién pertenece cada operación antes de responder.",
+      "The history header shows the client's agent and each reservation carries its own pill: the agent noted on the historical PDF when present, the proposal's agency, or «Direct». That way you know who owns each deal before replying.",
     ),
     paso(
       "alerta-contratiempos",
@@ -629,9 +650,16 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "tabla-reservas",
       "Pagado vs falta",
       "Paid vs remaining",
-      "La lista muestra las reservas operativas del año elegido (cliente, barco, fecha, franja, total y estado), con el desglose pagado/falta por reserva. Desde el ojo abres el detalle completo: pasajeros, tareas, extras, contrato, incidencias, propinas y cancelación.",
-      "The list shows the live bookings of the chosen year (client, boat, date, slot, total and status), with the paid/remaining breakdown per reservation. The eye opens the full detail: passengers, tasks, extras, contract, incidents, tips and cancellation.",
+      "La lista muestra las reservas operativas del año elegido (cliente, barco, fecha, franja, total, agente y estado), con el desglose pagado/falta por reserva. Desde el ojo abres el detalle completo: pasajeros, tareas, extras, contrato, incidencias, propinas y cancelación.",
+      "The list shows the live bookings of the chosen year (client, boat, date, slot, total, agent and status), with the paid/remaining breakdown per reservation. The eye opens the full detail: passengers, tasks, extras, contract, incidents, tips and cancellation.",
       '[data-tour-tab="vista-lista"]',
+    ),
+    paso(
+      "agente-reserva",
+      "Columna Agente",
+      "Agent column",
+      "Cada reserva lleva su agente: pastilla ámbar con el agente anotado en el PDF histórico, violeta con la agencia colaboradora que la vendió o esmeralda «Directo» si es cartera propia.",
+      "Every booking carries its agent: an amber pill with the agent noted on the historical PDF, a violet one with the collaborating agency that sold it, or an emerald «Direct» pill for your own portfolio.",
     ),
     paso(
       "archivo-anual-reservas",
@@ -639,6 +667,13 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "View and year: live vs history archive",
       "Elige vista y año. «Operativas» trae por defecto solo las reservas vivas del año calendario en curso y el desplegable de año cambia el ejercicio (se llena solo: años con reservas en BD más el año actual y el siguiente, así 2028, 2029… aparecen sin tocar código). «Archivo histórico» abre las reservas importadas de los PDF con filtro rápido por año (Todos / 2026 / 2025 / 2024 / 2023…) y búsqueda libre por cliente, barco, agente, ocasión, extras, IVA/combustible, bebidas o depósito/saldo; el ojo abre la ficha completa del PDF.",
       "Pick the view and the year. «Live» shows by default only the live bookings of the current calendar year and the year dropdown switches the season (it fills itself: years with bookings in the database plus the current and next year, so 2028, 2029… show up without touching code). «History archive» opens the bookings imported from the PDFs with quick year filters (All / 2026 / 2025 / 2024 / 2023…) and free search by client, boat, agent, occasion, extras, VAT/fuel, drinks or deposit/balance; the eye opens the full PDF record.",
+    ),
+    paso(
+      "agente-historica",
+      "Agente de la reserva histórica",
+      "Historical booking agent",
+      "En el archivo histórico cada fila muestra el agente que figuraba en el PDF («N/A» y rellenos parecidos se ignoran). Es la forma de saber qué comercial o agencia llevó una operación de 2023-2026 aunque no exista propuesta en el sistema.",
+      "In the history archive every row shows the agent written on the PDF («N/A» and similar fillers are ignored). It is the way to know which agent or agency ran a 2023-2026 deal even when there is no proposal in the system.",
     ),
     paso(
       "origen-reserva",
@@ -660,6 +695,13 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "Deposit locked until the agreement is signed (0047)",
       "Si tu agencia aún no tiene un acuerdo vigente firmado por las dos partes, el formulario de depósito se sustituye por esta tarjeta ámbar con el motivo del bloqueo y el acceso directo a «Acuerdos con agencias». Cuando el armador y la agencia firman, el formulario vuelve a estar disponible al recargar la pantalla.",
       "If your agency does not yet have a valid agreement signed by both parties, the deposit form is replaced by this amber card with the reason for the lock and a direct link to «Agency agreements». Once the owner and the agency sign it, the form becomes available again when you reload the page.",
+    ),
+    paso(
+      "agente-detalle-reserva",
+      "Agente en la ficha de la reserva",
+      "Agent in the booking record",
+      "La ficha de detalle repite el agente bajo el barco, con la misma pastilla que la lista, para que lo veas sin volver a la tabla.",
+      "The detail record repeats the agent under the boat, with the same pill as the list, so you see it without going back to the table.",
     ),
     paso(
       "pase-qr",

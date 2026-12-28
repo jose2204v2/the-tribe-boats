@@ -18,6 +18,8 @@ import { consultarComisionAcuerdo } from "@/app/actions/empresa";
 import { consultarAcuerdoBarco } from "@/app/actions/acuerdos";
 import { obtenerAccesoFichaVip, obtenerAccesoVisibilidadFlota, obtenerAccesoWhatsapp } from "@/app/actions/sesion";
 import OrigenFlotaBadge from "../components/OrigenFlotaBadge";
+import AgenteBadge from "../components/AgenteBadge";
+import { resolverAgente } from "@/utils/agente";
 import { mapaNombresEmpresas, propuestaEstaActiva } from "@/utils/origen-flota";
 import type { AccesoVisibilidadFlota } from "@/utils/sesion";
 import { digitosWhatsapp } from "@/utils/whatsapp-comercial";
@@ -209,7 +211,8 @@ export default function ProposalsPage() {
       ]);
 
       setAccesoFlota(accesoFlotaActual);
-      setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empRes.data) : {});
+      // 0061: el nombre de la empresa también se usa como agente de la propuesta.
+      setNombresEmpresas(mapaNombresEmpresas(empRes.data));
 
       if (propRes.error) setError(propRes.error.message);
       else setProposals(propRes.data || []);
@@ -674,6 +677,7 @@ export default function ProposalsPage() {
                 <th className="px-3 py-3 font-medium">{t("tabla.barco")}</th>
                 <th className="px-3 py-3 font-medium">{t("comun.fecha-hora")}</th>
                 <th className="px-3 py-3 font-medium">{t("tabla.precio")}</th>
+                <th className="px-3 py-3 font-medium">{t("tabla.agente")}</th>
                 <th className="px-3 py-3 font-medium">{t("tabla.estado-estado")}</th>
                 <th className="px-3 py-3 font-medium text-right">{t("comunes.acciones")}</th>
               </tr>
@@ -686,9 +690,9 @@ export default function ProposalsPage() {
               className="divide-y divide-white/5"
             >
               {loading ? (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("comun.cargando")}</td></tr>
+                <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">{t("comun.cargando")}</td></tr>
               ) : propuestasVisibles.length === 0 ? (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                <tr><td colSpan={7} className="px-6 py-8 text-center text-slate-400">
                   {modoFlota && filtroPropuestas === "activas"
                     ? t("comun.sin-propuestas-activas")
                     : t("comun.sin-propuestas")}
@@ -733,6 +737,18 @@ export default function ProposalsPage() {
                           )}
                         </td>
                         <td data-label={t("tabla.precio")} className="px-3 py-3 text-slate-300 font-bold">{p.total_price} €</td>
+                        <td data-label={t("tabla.agente")} className="px-3 py-3">
+                          {/* 0061: agente / responsable de la propuesta. Vale igual
+                              para las propuestas en TBC: es la misma fila. */}
+                          <AgenteBadge
+                            agente={resolverAgente({
+                              agenciaPropuestaId: p.agencia_id,
+                              empresasPropias: accesoFlota?.empresasPropias ?? [],
+                              nombresEmpresas,
+                            })}
+                            tourId="agente-propuesta"
+                          />
+                        </td>
                         <td data-label={t("tabla.estado-estado")} className="px-3 py-3">
                           <span className={`badge-lux ${p.status === 'aceptada' ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400" : "border-amber-500/20 bg-amber-500/10 text-amber-400"}`}>
                             {etiquetaEstadoPropuesta(p.status)}
