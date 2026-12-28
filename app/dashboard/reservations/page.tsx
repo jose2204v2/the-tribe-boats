@@ -34,6 +34,8 @@ import ChecklistReserva from "../components/ChecklistReserva";
 import { useIdioma } from "../components/IdiomaProvider";
 import OrigenFlotaBadge from "../components/OrigenFlotaBadge";
 import AgenteBadge from "../components/AgenteBadge";
+import ModalConfirmarCobro from "../components/ModalConfirmarCobro";
+import { formatearMoneda } from "@/app/client/[id]/formato";
 import { obtenerAccesoVisibilidadFlota } from "@/app/actions/sesion";
 import { mapaNombresEmpresas } from "@/utils/origen-flota";
 import { resolverAgente } from "@/utils/agente";
@@ -154,6 +156,16 @@ export default function ReservationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  // 0068: cobro de depósito (30 % exacto) o de saldo pendiente con diálogo
+  // propio accesible, en lugar de `window.confirm`.
+  const [cobroPendiente, setCobroPendiente] = useState<{
+    tipo: "deposito" | "saldo";
+    reserva: Reservation;
+    importe: number;
+  } | null>(null);
+  const enviandoCobro =
+    cobroPendiente !== null && processingId === cobroPendiente.reserva.id;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedRes, setSelectedRes] = useState<Reservation | null>(null);
@@ -356,44 +368,67 @@ export default function ReservationsPage() {
     return () => clearTimeout(timer);
   }, [vistaReservas, fetchHistoricas]);
 
-  const handleChargeDeposit = async (res: Reservation) => {
+  /**
+   * 0068: depósito = exactamente el 30 % del importe de la reserva. Sin el
+   * recargo fijo de 20 € que se sumaba antes; se redondea a céntimos.
+   */
+  const importeDeposito = (res: Reservation): number => {
     const total = Number(res.total_price) || 0;
-    const depositAmount = (total * 0.30) + 20;
-    
-    if (!window.confirm(`¿Cobrar depósito del 30% + 20€ Tarifa?\n\nTotal: ${depositAmount.toFixed(2)} €`)) return;
-    
-    setProcessingId(res.id);
-    try {
-      const { error: payError } = await supabase.from("pagos").insert([{ 
-        reserva_id: res.id, type: "deposito", method: "stripe", amount: depositAmount, status: "completado" 
-      }]);
-      if (payError) throw new Error(payError.message);
-      
-      await supabase.from("reservas").update({ status: 'confirmada' }).eq("id", res.id);
-      await fetchData();
-      toast.success(`Depósito de ${depositAmount.toFixed(2)}€ cobrado`);
-    } catch (err) { 
-      toast.error("Error: " + (err instanceof Error ? err.message : "Desconocido")); 
-    } finally { setProcessingId(null); }
+    return Math.round(total * 0.3 * 100) / 100;
   };
 
-  const handleChargePending = async (res: Reservation, exactAmount: number) => {
+  /** Abre el diálogo de cobro del depósito (no cobra todavía). */
+  const handleChargeDeposit = (res: Reservation) => {
+    const importe = importeDeposito(res);
+    if (importe <= 0) return;
+    setCobroPendiente({ tipo: "deposito", reserva: res, importe });
+  };
+
+  /** Abre el diálogo de cobro del saldo pendiente (no cobra todavía). */
+  const handleChargePending = (res: Reservation, exactAmount: number) => {
     if (exactAmount <= 0) return;
-    if (!window.confirm(`¿Cobrar el saldo pendiente?\n\nTotal: ${exactAmount.toFixed(2)} €`)) return;
-    
-    setProcessingId(res.id);
+    setCobroPendiente({ tipo: "saldo", reserva: res, importe: exactAmount });
+  };
+
+  const cerrarCobro = () => {
+    if (enviandoCobro) return;
+    setCobroPendiente(null);
+  };
+
+  /** Registra el pago confirmado en el diálogo (depósito → confirmada, saldo → pagada). */
+  const confirmarCobro = async () => {
+    if (!cobroPendiente) return;
+    const { reserva, importe, tipo } = cobroPendiente;
+    const esDeposito = tipo === "deposito";
+
+    setProcessingId(reserva.id);
     try {
-      const { error: payError } = await supabase.from("pagos").insert([{ 
-        reserva_id: res.id, type: "saldo", method: "efectivo", amount: exactAmount, status: "completado" 
+      const { error: payError } = await supabase.from("pagos").insert([{
+        reserva_id: reserva.id,
+        type: esDeposito ? "deposito" : "saldo",
+        method: esDeposito ? "stripe" : "efectivo",
+        amount: importe,
+        status: "completado",
       }]);
       if (payError) throw new Error(payError.message);
-      
-      await supabase.from("reservas").update({ status: 'pagada' }).eq("id", res.id);
+
+      await supabase
+        .from("reservas")
+        .update({ status: esDeposito ? "confirmada" : "pagada" })
+        .eq("id", reserva.id);
       await fetchData();
-      toast.success(`Saldo de ${exactAmount.toFixed(2)}€ cobrado`);
-    } catch (err) { 
-      toast.error("Error: " + (err instanceof Error ? err.message : "Desconocido")); 
-    } finally { setProcessingId(null); }
+      const importeTexto = formatearMoneda(importe, reserva.moneda);
+      toast.success(
+        esDeposito
+          ? `Depósito de ${importeTexto} cobrado`
+          : `Saldo de ${importeTexto} cobrado`
+      );
+      setCobroPendiente(null);
+    } catch (err) {
+      toast.error("Error: " + (err instanceof Error ? err.message : "Desconocido"));
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   const openDetailsModal = async (res: Reservation) => {
@@ -973,7 +1008,7 @@ export default function ReservationsPage() {
                           </button>
                           
                           {pending > 0.01 && totalPaid === 0 && (
-                            <button onClick={() => handleChargeDeposit(r)} disabled={processingId === r.id} className="text-white bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white text-sm font-medium px-3 py-2 rounded-md transition-all disabled:opacity-50 flex items-center gap-1">
+                            <button data-seccion-tour="cobro-deposito" onClick={() => handleChargeDeposit(r)} disabled={processingId === r.id} className="text-white bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white text-sm font-medium px-3 py-2 rounded-md transition-all disabled:opacity-50 flex items-center gap-1">
                               <CreditCard size={16} /> {t("comando.deposito")}
                             </button>
                           )}
@@ -1405,6 +1440,28 @@ export default function ReservationsPage() {
           </motion.div>
         </div>
       )}
+
+      {/* 0068: confirmación de cobro con diálogo propio (sin `window.confirm`). */}
+      <ModalConfirmarCobro
+        abierto={cobroPendiente !== null}
+        titulo={
+          cobroPendiente?.tipo === "deposito"
+            ? t("cobro.titulo-deposito")
+            : t("cobro.titulo-saldo")
+        }
+        detalle={
+          cobroPendiente?.tipo === "deposito"
+            ? t("cobro.detalle-deposito")
+            : t("cobro.detalle-saldo")
+        }
+        importe={cobroPendiente?.importe ?? 0}
+        moneda={cobroPendiente?.reserva.moneda ?? "EUR"}
+        enviando={enviandoCobro}
+        textoConfirmar={t("cobro.confirmar")}
+        onCancelar={cerrarCobro}
+        onConfirmar={confirmarCobro}
+        tourId="modal-cobro"
+      />
 
       {accesoFlota?.modoFlota && (
         <>

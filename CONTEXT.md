@@ -188,6 +188,35 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0068 — Depósito exacto del 30 % (sin recargo fijo de 20 €) y diálogo
+  propio de cobro — 2026-12-28** (vigente; solo código de dashboard):
+  - **`/dashboard/reservations`**: el cobro del depósito ya no suma el recargo
+    fijo de 20 €. `importeDeposito(res)` devuelve `Math.round(total * 0.3 * 100)
+    / 100`, es decir, exactamente el 30 % de `reservas.total_price` en la moneda
+    de la reserva (`reservas.moneda`: EUR, USD o GBP). El pago se sigue
+    registrando en `pagos` (`type: "deposito"`, `method: "stripe"`,
+    `status: "completado"`) y la reserva pasa a `confirmada`; los avisos `toast`
+    muestran el importe con `formatearMoneda` (`app/client/[id]/formato.ts`).
+  - **Modal propio (`app/dashboard/components/ModalConfirmarCobro.tsx`, nuevo)**:
+    sustituye a `window.confirm` en el botón «Depósito» y en el cobro del saldo
+    pendiente. `role="dialog"` + `aria-modal` con `aria-labelledby` /
+    `aria-describedby`, foco inicial en «Cancelar», cierre con `Escape` o clic en
+    el fondo (salvo mientras envía), «Confirmar cobro» con `aria-busy` y
+    deshabilitado mientras la petición está en vuelo, y tarjeta con el **importe
+    exacto** y la **moneda** normalizada (EUR/USD/GBP). El botón «Depósito»
+    lleva el anclaje `data-seccion-tour="cobro-deposito"` y el diálogo
+    `data-seccion-tour="modal-cobro"`.
+  - **`utils/i18n.ts`**: claves nuevas `cobro.titulo-deposito`,
+    `cobro.titulo-saldo`, `cobro.detalle-deposito`, `cobro.detalle-saldo`,
+    `cobro.importe`, `cobro.moneda`, `cobro.confirmar`, `cobro.enviando` y
+    `cobro.cancelar` en ES y EN.
+  - **Tutoriales (`utils/tutoriales-seccion.ts`)**: paso nuevo `cobro-deposito`
+    («Cobrar depósito del 30 % (sin recargos)») en la guía de
+    `/dashboard/reservations`.
+  - **Nota**: siguen con `window.confirm` otros flujos no tocados (eliminar
+    barco, API keys, feeds iCal, cobros de capitán/operación, cancelación de
+    reserva, extras, finanzas, leads, marketing, tarifas y trabajadores).
+  - **Cierre**: gate `scripts/_gate-build.cmd` en verde (`GATE_BUILD_OK`).
 - **Bloque 0067 — Acuerdos de agencia firmados con depósito, historial completo
   del cliente y agente/responsable visible — 2026-12-28** (vigente; solo datos
   de `acuerdos_agencia` en `yxlciorjqvbsfzbhtrkm` + código de dashboard):

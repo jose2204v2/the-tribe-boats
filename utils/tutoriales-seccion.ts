@@ -662,6 +662,13 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       "Every booking carries its agent: an amber pill with the agent noted on the historical PDF, a violet one with the collaborating agency that sold it, or an emerald «Direct» pill for your own portfolio.",
     ),
     paso(
+      "cobro-deposito",
+      "Cobrar depósito del 30 % (sin recargos)",
+      "Charge the 30% deposit (no surcharges)",
+      "El botón «Depósito» cobra exactamente el 30 % del importe de la reserva, en su moneda (EUR, USD o GBP) y sin el antiguo recargo fijo de 20 €. Antes de registrar el pago se abre un diálogo propio con el importe exacto, la moneda, «Cancelar» y «Confirmar cobro» (se bloquea mientras envía); Escape también cierra el diálogo. Al confirmar, el pago se guarda como depósito y la reserva pasa a confirmada. El botón «Cobrar» del saldo pendiente usa el mismo diálogo.",
+      "The «Deposit» button charges exactly 30% of the booking amount, in its currency (EUR, USD or GBP) and without the old fixed 20 € surcharge. Before recording the payment a built-in dialog shows the exact amount, the currency, «Cancel» and «Confirm charge» (locked while sending); Escape also closes it. On confirming, the payment is stored as a deposit and the booking becomes confirmed. The «Collect» button for the pending balance uses the same dialog.",
+    ),
+    paso(
       "archivo-anual-reservas",
       "Vista y año: operativas vs archivo histórico",
       "View and year: live vs history archive",
