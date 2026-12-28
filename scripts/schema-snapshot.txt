@@ -36,6 +36,11 @@
 # `reserva_contratos` gana `firmado_externamente bool not null default false`.
 # Sin cambios en políticas RLS ni funciones; reflejados aquí para regenerar
 # `utils/database.types.ts`.
+#
+# Nota (0059): nueva función de lectura `public.anios_reservas()` →
+# (anio int4, es_historica bool) para los selectores anuales dinámicos de
+# `/dashboard/reservations` y `/dashboard/finanzas` (helper
+# `utils/anios-operativos.ts`). Sin cambios en tablas ni en RLS.
 
 [TABLES]
 acuerdos_agencia|id:uuid:=,armador_id:uuid:!,agencia_id:uuid:!,barcos:arr:uuid:?,flota_completa:bool:=,pct_comision:numeric:?,base_comisionable:text:?,conceptos_excluidos:arr:text:?,created_at:timestamptz:=,updated_at:timestamptz:=,puede_cobrar_deposito:bool:=,condiciones_texto:text:?,firmado_armador_el:timestamptz:?,firmado_armador_nombre:text:?,firmado_agencia_el:timestamptz:?,firmado_agencia_nombre:text:?
@@ -110,6 +115,7 @@ task_status|pendiente,en_progreso,completada
 user_role|admin,agencia,armador,coordinador,capitan,cliente,mecanico
 
 [FUNCTIONS]
+anios_reservas||row:anio:int4,es_historica:bool
 arm_detectar_alertas_operativas||scalar:int4
 confirmar_pago_propuesta|p_propuesta_id:uuid,p_pagos:Json|row:reserva_id:uuid,total:numeric,pago_inicial:numeric,saldo_barco:numeric,deposito_barco:numeric,tasa_plataforma:numeric,estado:text,ya_confirmada:bool
 asignar_trabajador|p_reserva_id:uuid,p_usuario_id:uuid,p_puesto:text|scalar:uuid

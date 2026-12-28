@@ -92,7 +92,7 @@ tarea.
   codes reales (`TSC_EXIT`, `ESLINT_EXIT`, `BUILD_EXIT`) y `GATE_BUILD_OK` (o
   `GATE_BUILD_FAIL`). Se lanza desacoplado con
   `Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/c','scripts\_gate-build.cmd'`.
-   Última ejecución (2026-12-28, Bloque 0063): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+   Última ejecución (2026-12-28, Bloque 0064): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
   `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 
 ## 3. Mapa corto de rutas
@@ -188,6 +188,45 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0064 — Organización dinámica por años (0059) y tarjetas limpias en
+  años históricos — 2026-12-28** (vigente; migración `0059` aplicada en
+  `yxlciorjqvbsfzbhtrkm`):
+  - **`supabase/migrations/0059_anios_reservas.sql`**: función de lectura
+    `public.anios_reservas()` → `(anio int4, es_historica bool)` (STABLE,
+    invoker → respeta la RLS de `reservas`; `REVOKE … FROM PUBLIC, anon` +
+    `GRANT EXECUTE TO authenticated`). Devuelve 2023-2025 histórico, 2026
+    (operativo + histórico) y 2027. Snapshot y `utils/database.types.ts`
+    regenerados con `npm run db:types`.
+  - **`utils/anios-operativos.ts`**: `anioActual()`,
+    `construirAniosDisponibles()`, `obtenerAniosDisponibles(supabase)`,
+    `rangoDeAnio()`, `rangoDeAnios()`, `esAnioArchivo()`. Los años salen de BD y
+    siempre se unen el año calendario actual y el siguiente (2028, 2029… sin
+    tocar código).
+  - **`utils/notas-historicas.ts`**: `parsearCamposNota()` (trocea
+    `notas_especiales` + `notas_migracion` `clave: valor · …` con etiqueta
+    legible) y `normalizarBusqueda()`.
+  - **`/dashboard/reservations`**: por defecto `Operativas` (`es_historica =
+    false` del año operativo elegido, filtrado por fecha en la consulta) con
+    selector de año dinámico y sin toggle de calendario en el archivo; vista
+    `Archivo histórico` con filtro rápido `Todos / 2026 / 2025 / 2024 / 2023…`
+    (años con históricas), búsqueda libre por cliente, barco, agente, ocasión,
+    extras, IVA/combustible, bebidas, depósito/saldo… (descarga paginada en
+    lotes de 500: PostgREST corta en 1.000 y el archivo tiene 1.610) y ficha
+    completa del PDF en el detalle (sin pestañas de pasajeros/contrato/QR).
+    Anclas `archivo-anual-reservas`, `archivo-historico-reservas`,
+    `ficha-historica`; 14 claves i18n nuevas ES/EN.
+  - **`/dashboard/finanzas`**: selector de año dinámico (`Todos (2023–2027)` con
+    rango calculado desde el helper) y, en años de archivo (anteriores al año
+    actual), solo las tarjetas KPI con registros reales (comisiones, gastos y
+    pagos a empleados se ocultan si están a 0,00 €) con subtítulo «Resumen del
+    periodo · Archivo histórico · sin contabilidad de gastos/nóminas cargada
+    para este año»; el año actual y los futuros mantienen todas las tarjetas.
+    Ancla nueva `resumen-finanzas`.
+  - **Tutoriales** (`utils/tutoriales-seccion.ts`, ES/EN): paso nuevo
+    `archivo-anual-reservas` y `tabla-reservas` matizado; paso nuevo
+    `resumen-finanzas` y `filtros-finanzas` con años dinámicos.
+  - **Gate** (2026-12-28): `scripts/_gate-build.cmd` → `TSC_EXIT=0`,
+    `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 - **Bloque 0063 — Importación de las 1.610 reservas históricas en PDF
   (2023-2026) y marca `barcos.es_historico` — 2026-12-28** (vigente; migración
   `0058` aplicada en `yxlciorjqvbsfzbhtrkm`):
@@ -631,6 +670,15 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0064 en vivo (años y archivo histórico)**: como armador de THE TRIBE,
+  comprobar que `/dashboard/reservations` abre en `Operativas` con el año en
+  curso, que el desplegable de año lista 2023–2027 (y sumará 2028 solo), que
+  `Archivo histórico` → `Todos` cuenta 1.610 reservas y que los filtros
+  2026/2025/2024/2023, la búsqueda libre y la ficha del PDF muestran agente,
+  ocasión, IVA/combustible, bebidas, extras y depósito/saldo; y que
+  `/dashboard/finanzas` en 2023-2025 oculta las tarjetas a 0,00 € con el
+  subtítulo «Archivo histórico…» mientras 2026/2027 las mantienen. Si existe
+  otro entorno Supabase, aplicar `supabase/migrations/0059_anios_reservas.sql`.
 - **0063 en vivo (flota histórica importada)**: entrar como armador de THE TRIBE
   y comprobar que los 69 barcos históricos ya **no** aparecen en
   `/dashboard/boats`, `/dashboard/calendar`, el alta manual de reserva,

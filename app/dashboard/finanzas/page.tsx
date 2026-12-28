@@ -40,6 +40,12 @@ import {
   type TipoPagoEmpleado,
 } from "@/utils/finanzas";
 import { fechaHoyISO, formatearEuros } from "@/utils/operacion";
+import {
+  construirAniosDisponibles,
+  esAnioArchivo,
+  obtenerAniosDisponibles,
+  rangoDeAnios,
+} from "@/utils/anios-operativos";
 import type { ContextoSesion } from "@/utils/sesion";
 import { puedeVerFinanzas } from "@/utils/sesion";
 import PageHeaderNautico from "../components/PageHeaderNautico";
@@ -122,8 +128,14 @@ export default function FinanzasPage() {
   const [desde, setDesde] = useState(() => primerDiaMes(fechaHoyISO()));
   const [hasta, setHasta] = useState(() => ultimoDiaMes(fechaHoyISO()));
   const [mesClave, setMesClave] = useState(() => fechaHoyISO().slice(0, 7));
-  // 0053: selector de año (Todos, 2023–2027) e «Incluir históricas».
+  // 0053: selector de año e «Incluir históricas».
+  // 0059: los años ya no se escriben a mano: salen de BD + año actual + el
+  // siguiente (helper `utils/anios-operativos.ts`), así 2028, 2029… aparecen
+  // soles.
   const [anioFiltro, setAnioFiltro] = useState(() => fechaHoyISO().slice(0, 4));
+  const [aniosOperativos, setAniosOperativos] = useState<number[]>(
+    () => construirAniosDisponibles([]).operativos
+  );
   const [incluirHistoricas, setIncluirHistoricas] = useState(false);
   const [barcoFiltro, setBarcoFiltro] = useState("");
 
@@ -139,14 +151,15 @@ export default function FinanzasPage() {
   };
 
   // 0053: el selector de año fija el rango completo del ejercicio; «Todos»
-  // cubre 2023–2027 (histórico importado + temporada en curso).
+  // cubre del primer al último año disponible (histórico + temporada en curso).
   const aplicarAnio = (valor: string) => {
     setAnioFiltro(valor);
     setMesClave("");
     if (valor === "") return;
     if (valor === "todos") {
-      setDesde("2023-01-01");
-      setHasta("2027-12-31");
+      const { desde: inicio, hasta: fin } = rangoDeAnios(aniosOperativos);
+      setDesde(inicio);
+      setHasta(fin);
       return;
     }
     setDesde(`${valor}-01-01`);
@@ -163,7 +176,7 @@ export default function FinanzasPage() {
       const empresaId = contextoActual?.empresaActivaId ?? null;
       if (!puede || !empresaId) return;
 
-      const [barcosRes, membresiasRes, empresasRes, ledgerRes] = await Promise.all([
+      const [barcosRes, membresiasRes, empresasRes, ledgerRes, aniosBd] = await Promise.all([
         supabase
           .from("barcos")
           .select("id, nombre")
@@ -173,12 +186,15 @@ export default function FinanzasPage() {
         supabase.from("membresias").select("usuario_id, puesto, activo").eq("empresa_id", empresaId),
         supabase.from("empresas").select("id, nombre, nivel_agente"),
         supabase.rpc("comisiones_ledger"),
+        // 0059: años del selector (BD + año actual + siguiente), sin hardcodear.
+        obtenerAniosDisponibles(supabase),
       ]);
 
       const opcionesBarco = (barcosRes.data ?? []) as BarcoOpcion[];
       setBarcos(opcionesBarco);
       setEmpresasAgentes((empresasRes.data ?? []) as EmpresaOpcion[]);
       setLedger((ledgerRes.data ?? []) as LedgerRow[]);
+      setAniosOperativos(aniosBd.operativos);
 
       const membresias = membresiasRes.data ?? [];
       const usuarioIds = membresias.map((m) => m.usuario_id);
@@ -508,14 +524,23 @@ export default function FinanzasPage() {
         ? `año ${anioFiltro}`
         : "periodo";
 
-  const kpis = [
-    { etiqueta: "Ingresos brutos cobrados", valor: ingresosBrutos, detalle: `${etiquetaPeriodo}${incluirHistoricas ? " · con históricas" : ""} · pagos completados`, icono: TrendingUp, tono: "text-emerald-600" },
-    { etiqueta: "Comisiones devengadas", valor: comisionesDevengadas, detalle: `${comisionesEnRango.length} comisiones del periodo`, icono: CircleDollarSign, tono: "text-amber-600" },
-    { etiqueta: "Comisiones pagadas (historico)", valor: comisionesPagadas, detalle: "confirmadas por la agencia", icono: Check, tono: "text-blue-600" },
-    { etiqueta: "Gastos operativos", valor: gastosTotales, detalle: `${gastosFiltrados.length} gastos del periodo`, icono: Receipt, tono: "text-rose-600" },
-    { etiqueta: "Pagos a empleados pagados", valor: pagosEmpleadosPagados, detalle: `${formatearEuros(pagosEmpleadosPendientes)} pendientes`, icono: Users, tono: "text-lux-sea" },
-    { etiqueta: "Beneficio neto del periodo", valor: beneficioNeto, detalle: "ingresos - comisiones - gastos - pagos", icono: PiggyBank, tono: beneficioNeto >= 0 ? "text-emerald-600" : "text-rose-600" },
+  // 0059: año de archivo histórico = ejercicio cerrado anterior al año actual.
+  // En esos años no hay contabilidad de gastos/nóminas/comisiones cargada, así
+  // que solo se pintan las tarjetas con registros reales (nada de 0,00 €); en
+  // el año operativo en curso y en los futuros se mantienen todas.
+  const esArchivoHistorico = esAnioArchivo(anioFiltro);
+  const hayContabilidadCargada =
+    gastosFiltrados.length > 0 || pagosFiltrados.length > 0 || comisionesEnRango.length > 0;
+
+  const kpisPeriodo = [
+    { clave: "ingresos", etiqueta: "Ingresos brutos cobrados", valor: ingresosBrutos, detalle: `${etiquetaPeriodo}${incluirHistoricas ? " · con históricas" : ""} · pagos completados`, icono: TrendingUp, tono: "text-emerald-600", visible: true },
+    { clave: "comisiones-devengadas", etiqueta: "Comisiones devengadas", valor: comisionesDevengadas, detalle: `${comisionesEnRango.length} comisiones del periodo`, icono: CircleDollarSign, tono: "text-amber-600", visible: !esArchivoHistorico || comisionesEnRango.length > 0 },
+    { clave: "comisiones-pagadas", etiqueta: "Comisiones pagadas (historico)", valor: comisionesPagadas, detalle: "confirmadas por la agencia", icono: Check, tono: "text-blue-600", visible: !esArchivoHistorico || comisionesPagadas > 0 },
+    { clave: "gastos", etiqueta: "Gastos operativos", valor: gastosTotales, detalle: `${gastosFiltrados.length} gastos del periodo`, icono: Receipt, tono: "text-rose-600", visible: !esArchivoHistorico || gastosFiltrados.length > 0 },
+    { clave: "pagos-empleados", etiqueta: "Pagos a empleados pagados", valor: pagosEmpleadosPagados, detalle: `${formatearEuros(pagosEmpleadosPendientes)} pendientes`, icono: Users, tono: "text-lux-sea", visible: !esArchivoHistorico || pagosFiltrados.length > 0 },
+    { clave: "beneficio", etiqueta: "Beneficio neto del periodo", valor: beneficioNeto, detalle: "ingresos - comisiones - gastos - pagos", icono: PiggyBank, tono: beneficioNeto >= 0 ? "text-emerald-600" : "text-rose-600", visible: !esArchivoHistorico || hayContabilidadCargada || ingresosBrutos !== 0 },
   ];
+  const kpis = kpisPeriodo.filter((kpi) => kpi.visible);
 
   // Aviso de error recuperable: siempre con botón para reintentar la carga.
   const avisoError = error ? (
@@ -588,9 +613,11 @@ export default function FinanzasPage() {
               onChange={(e) => aplicarAnio(e.target.value)}
               className={`${claseInput} w-full`}
             >
-              <option value="todos">Todos (2023–2027)</option>
-              {["2027", "2026", "2025", "2024", "2023"].map((anio) => (
-                <option key={anio} value={anio}>{anio}</option>
+              <option value="todos">
+                Todos ({aniosOperativos[0]}–{aniosOperativos[aniosOperativos.length - 1]})
+              </option>
+              {[...aniosOperativos].reverse().map((anio) => (
+                <option key={anio} value={String(anio)}>{anio}</option>
               ))}
               <option value="">Personalizado</option>
             </select>
@@ -646,19 +673,27 @@ export default function FinanzasPage() {
         </p>
       </section>
 
-      <StaggerGrid className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {kpis.map((kpi) => (
-          <StaggerItem key={kpi.etiqueta} className="h-full">
-            <InteractiveCard className="card-luxury flex h-full flex-col rounded-2xl p-5">
-              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                <kpi.icono size={13} className={kpi.tono} /> {kpi.etiqueta}
-              </p>
-              <p className={`mt-1 text-2xl font-bold ${kpi.tono}`}>{formatearEuros(kpi.valor)}</p>
-              <p className="mt-1 text-xs text-slate-500">{kpi.detalle}</p>
-            </InteractiveCard>
-          </StaggerItem>
-        ))}
-      </StaggerGrid>
+      <section data-seccion-tour="resumen-finanzas" className="space-y-2">
+        <p className="text-xs font-semibold text-slate-500">
+          Resumen del periodo
+          {esArchivoHistorico
+            ? " · Archivo histórico · sin contabilidad de gastos/nóminas cargada para este año"
+            : ""}
+        </p>
+        <StaggerGrid className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {kpis.map((kpi) => (
+            <StaggerItem key={kpi.clave} className="h-full">
+              <InteractiveCard className="card-luxury flex h-full flex-col rounded-2xl p-5">
+                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <kpi.icono size={13} className={kpi.tono} /> {kpi.etiqueta}
+                </p>
+                <p className={`mt-1 text-2xl font-bold ${kpi.tono}`}>{formatearEuros(kpi.valor)}</p>
+                <p className="mt-1 text-xs text-slate-500">{kpi.detalle}</p>
+              </InteractiveCard>
+            </StaggerItem>
+          ))}
+        </StaggerGrid>
+      </section>
 
       <div className="grid gap-6 xl:grid-cols-2">
         <section data-seccion-tour="rentabilidad-barco" className="card-luxury rounded-2xl p-4 md:p-5">

@@ -36,6 +36,14 @@ import OrigenFlotaBadge from "../components/OrigenFlotaBadge";
 import { obtenerAccesoVisibilidadFlota } from "@/app/actions/sesion";
 import { mapaNombresEmpresas } from "@/utils/origen-flota";
 import type { AccesoVisibilidadFlota } from "@/utils/sesion";
+import {
+  anioActual,
+  construirAniosDisponibles,
+  obtenerAniosDisponibles,
+  rangoDeAnio,
+  type AniosDisponibles,
+} from "@/utils/anios-operativos";
+import { normalizarBusqueda, parsearCamposNota } from "@/utils/notas-historicas";
 
 type Row<T extends keyof Database["public"]["Tables"]> = Database["public"]["Tables"][T]["Row"];
 
@@ -69,6 +77,51 @@ const item = {
   hidden: { opacity: 0, x: -20 },
   show: { opacity: 1, x: 0 }
 };
+
+/** Fila del archivo histórico con las notas del PDF ya troceadas. */
+type FilaArchivo = {
+  reserva: Reservation;
+  campos: { clave: string; etiqueta: string; valor: string }[];
+  agente: string | null;
+  ocasion: string | null;
+  extras: string | null;
+  deposito: string | null;
+  saldo: string | null;
+  texto: string;
+};
+
+/**
+ * 0059 · Descarga TODAS las reservas históricas del año pedido («todos» = el
+ * archivo completo). PostgREST corta en 1.000 filas por respuesta y el archivo
+ * 2023-2026 tiene 1.610, así que se pide por bloques hasta agotarlo.
+ */
+async function descargarHistoricas(
+  supabase: ReturnType<typeof createClient>,
+  anio: string
+): Promise<Reservation[]> {
+  const TAMANO_LOTE = 500;
+  const filas: Reservation[] = [];
+
+  for (let offset = 0; ; offset += TAMANO_LOTE) {
+    const rango = anio === "todos" ? { desde: "1900-01-01", hasta: "2999-12-31" } : rangoDeAnio(Number(anio));
+    const { data, error } = await supabase
+      .from("reservas")
+      .select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`)
+      .eq("es_historica", true)
+      .gte("fecha", rango.desde)
+      .lte("fecha", rango.hasta)
+      .order("fecha", { ascending: false })
+      .order("id", { ascending: true })
+      .range(offset, offset + TAMANO_LOTE - 1);
+    if (error) throw error;
+
+    const lote = (data ?? []) as Reservation[];
+    filas.push(...lote);
+    if (lote.length < TAMANO_LOTE) break;
+  }
+
+  return filas;
+}
 
 export default function ReservationsPage() {
   const { t } = useIdioma();
@@ -138,6 +191,16 @@ export default function ReservationsPage() {
   const [importadorAbierto, setImportadorAbierto] = useState(false);
   const [altaManualAbierta, setAltaManualAbierta] = useState(false);
 
+  // 0059: vista y años — operativas del año elegido (por defecto el actual) vs
+  // archivo histórico importado, con filtro rápido por año y búsqueda libre.
+  const [vistaReservas, setVistaReservas] = useState<"operativas" | "historicas">("operativas");
+  const [anios, setAnios] = useState<AniosDisponibles>(() => construirAniosDisponibles([]));
+  const [anioOperativo, setAnioOperativo] = useState(() => String(anioActual()));
+  const [anioArchivo, setAnioArchivo] = useState("todos");
+  const [busquedaArchivo, setBusquedaArchivo] = useState("");
+  const [historicas, setHistoricas] = useState<Reservation[]>([]);
+  const [cargandoHistoricas, setCargandoHistoricas] = useState(false);
+
   const supabase = useMemo(() => createClient(), []);
 
   // Eventos del itinerario con lo que puede ver la agencia o el armador.
@@ -185,15 +248,60 @@ export default function ReservationsPage() {
     [reservations]
   );
 
+  // 0059: archivo histórico con las notas del PDF ya troceadas + búsqueda por
+  // cualquier campo extraído (cliente, barco, agente, ocasión, extras, IVA,
+  // bebidas, depósito/saldo…).
+  const historicasVisibles = useMemo(() => {
+    const consulta = normalizarBusqueda(busquedaArchivo);
+    const filas: FilaArchivo[] = historicas.map((reserva) => {
+      const campos = parsearCamposNota(reserva.notas_especiales, reserva.notas_migracion);
+      const valorDe = (clave: string) => campos.find((campo) => campo.clave === clave)?.valor ?? null;
+      const cliente = [reserva.clientes?.nombre, reserva.clientes?.apellidos].filter(Boolean).join(" ").trim();
+      const texto = normalizarBusqueda(
+        [
+          cliente,
+          reserva.clientes?.email ?? "",
+          reserva.barcos?.nombre ?? "",
+          reserva.fecha,
+          reserva.clave_franja,
+          reserva.status ?? "",
+          reserva.capitan_nombre ?? "",
+          ...campos.map((campo) => `${campo.etiqueta} ${campo.valor}`),
+        ].join(" · ")
+      );
+      return {
+        reserva,
+        campos,
+        agente: valorDe("agente"),
+        ocasion: valorDe("ocasion"),
+        extras: valorDe("extras"),
+        deposito: valorDe("deposito"),
+        saldo: valorDe("saldo"),
+        texto,
+      };
+    });
+    return consulta === "" ? filas : filas.filter((fila) => fila.texto.includes(consulta));
+  }, [historicas, busquedaArchivo]);
+
   const fetchData = useCallback(async () => {
     try {
-      const [resRes, payRes, accesoFlotaActual, empRes] = await Promise.all([
-        supabase.from("reservas").select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`).order("fecha", { ascending: true }),
+      const rango = rangoDeAnio(Number(anioOperativo));
+      const [resRes, payRes, accesoFlotaActual, empRes, aniosBd] = await Promise.all([
+        // 0059: la lista operativa solo trae reservas vivas del año elegido.
+        supabase
+          .from("reservas")
+          .select(`*, clientes (nombre, apellidos, email), barcos (nombre), propuestas (agencia_id)`)
+          .eq("es_historica", false)
+          .gte("fecha", rango.desde)
+          .lte("fecha", rango.hasta)
+          .order("fecha", { ascending: true }),
         supabase.from("pagos").select("reserva_id, status, amount"),
         obtenerAccesoVisibilidadFlota(),
         // 0049: nombres de agencias colaboradoras para la pastilla de origen.
         // Viaja en la misma ronda: la RLS de `empresas` ya filtra lo que toca.
         supabase.from("empresas").select("id, nombre"),
+        // 0059: años disponibles (BD + año actual + siguiente), sin hardcodear.
+        obtenerAniosDisponibles(supabase),
       ]);
       if (resRes.error) throw resRes.error;
       if (payRes.error) throw payRes.error;
@@ -201,12 +309,13 @@ export default function ReservationsPage() {
       setPayments(payRes.data || []);
       setAccesoFlota(accesoFlotaActual);
       setNombresEmpresas(accesoFlotaActual.modoFlota ? mapaNombresEmpresas(empRes.data) : {});
+      setAnios(aniosBd);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al cargar datos");
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, anioOperativo]);
 
   useEffect(() => {
     let active = true;
@@ -216,6 +325,25 @@ export default function ReservationsPage() {
     const timer = setTimeout(loadInitialData, 0);
     return () => { active = false; clearTimeout(timer); };
   }, [fetchData]);
+
+  // 0059: el archivo histórico se carga solo al abrir esa vista o cambiar de año.
+  const fetchHistoricas = useCallback(async () => {
+    setCargandoHistoricas(true);
+    try {
+      setHistoricas(await descargarHistoricas(supabase, anioArchivo));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al cargar el archivo histórico");
+    } finally {
+      setCargandoHistoricas(false);
+    }
+  }, [supabase, anioArchivo]);
+
+  useEffect(() => {
+    if (vistaReservas !== "historicas") return;
+    // Diferido como la carga inicial: el efecto no debe hacer setState directo.
+    const timer = setTimeout(() => { void fetchHistoricas(); }, 0);
+    return () => clearTimeout(timer);
+  }, [vistaReservas, fetchHistoricas]);
 
   const handleChargeDeposit = async (res: Reservation) => {
     const total = Number(res.total_price) || 0;
@@ -262,6 +390,19 @@ export default function ReservationsPage() {
     setIsModalOpen(true);
     setActiveTab("pasajeros");
     setPFirstName(""); setPLastName(""); setPDocument(""); setTaskDesc(""); setSignatureName(""); setIncidentDesc(""); setTipAmount(""); setTipNotes("");
+
+    // 0059: las históricas abren la ficha del PDF tal cual: no tienen
+    // pasajeros, tareas, contrato, checklist ni extras vivos que consultar.
+    if (res.es_historica) {
+      setPassengers([]);
+      setTasks([]);
+      setSelectedExtras([]);
+      setContract(null);
+      setContratoCapitan(null);
+      setIncidents([]);
+      setTips([]);
+      return;
+    }
 
     const [passRes, taskRes, extrasRes, catRes, contractRes, contratoCapitanRes, incRes, tipRes] = await Promise.all([
       supabase.from("pasajeros").select("*").eq("reserva_id", res.id),
@@ -463,6 +604,31 @@ export default function ReservationsPage() {
     });
   })();
 
+  // 0059: ficha completa de una reserva histórica con todos los campos que se
+  // extrajeron del PDF (agente, ocasión, IVA/combustible, bebidas, extras,
+  // depósito/saldo, plazas, horario real, archivo origen…).
+  const fichaHistorica = selectedRes?.es_historica ? (
+    <div data-seccion-tour="ficha-historica" className="space-y-3">
+      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-amber-600">
+        <History size={13} /> {t("reservas.ficha-historica")}
+      </p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {parsearCamposNota(selectedRes.notas_especiales, selectedRes.notas_migracion).map((campo) => (
+          <div key={campo.clave} className="bg-white/5 p-3 rounded-lg border border-white/10">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{campo.etiqueta}</p>
+            <p className="text-sm text-white break-words">{campo.valor}</p>
+          </div>
+        ))}
+      </div>
+      <div className="bg-white/5 p-3 rounded-lg border border-white/10 text-xs text-slate-400 space-y-1">
+        <p>{t("reservas.historica-ayuda")}</p>
+        <p>
+          {t("reservas.archivo-origen")}: {selectedRes.origen_registro} · {t("reservas.archivo-moneda")}: {selectedRes.moneda}
+        </p>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-6 relative">
       <PageHeaderNautico
@@ -494,7 +660,10 @@ export default function ReservationsPage() {
                 </button>
               </>
             )}
-            <ToggleVistaItinerario vista={vista} onCambiar={setVista} tourId="reservas-toggle-vista" />
+            {/* 0059: el archivo histórico solo se consulta en tabla, sin calendario. */}
+            {vistaReservas === "operativas" && (
+              <ToggleVistaItinerario vista={vista} onCambiar={setVista} tourId="reservas-toggle-vista" />
+            )}
           </div>
         }
       />
@@ -503,7 +672,184 @@ export default function ReservationsPage() {
 
       <CobroDepositoBroker reservas={reservasParaDeposito} onDeclarado={fetchData} />
 
-      {vista === "lista" ? (
+      {/* 0059: vista y año — operativas del año elegido vs archivo histórico. */}
+      <section
+        data-seccion-tour="archivo-anual-reservas"
+        className="surface lux-elevated rounded-2xl border border-slate-900/10 p-4 md:p-5"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-xl border border-slate-900/10 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setVistaReservas("operativas")}
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold uppercase tracking-wider transition-colors ${
+                vistaReservas === "operativas" ? "bg-slate-900 text-white" : "text-slate-500 hover:text-lux-ink"
+              }`}
+            >
+              <CalendarCheck size={14} /> {t("reservas.vista-operativas")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setVistaReservas("historicas")}
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold uppercase tracking-wider transition-colors ${
+                vistaReservas === "historicas" ? "bg-amber-500 text-white" : "text-slate-500 hover:text-lux-ink"
+              }`}
+            >
+              <History size={14} /> {t("reservas.vista-historicas")}
+            </button>
+          </div>
+
+          {vistaReservas === "operativas" ? (
+            <label className="ml-auto flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              {t("reservas.anio")}
+              <select
+                value={anioOperativo}
+                onChange={(e) => setAnioOperativo(e.target.value)}
+                className="min-h-9 rounded-lg border border-slate-900/12 bg-white px-3 py-1.5 text-sm font-normal text-lux-ink outline-none focus:border-lux-sea"
+              >
+                {anios.operativos.map((anio) => (
+                  <option key={anio} value={String(anio)}>{anio}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <input
+              type="search"
+              value={busquedaArchivo}
+              onChange={(e) => setBusquedaArchivo(e.target.value)}
+              placeholder={t("reservas.buscar-historica")}
+              className="ml-auto min-h-9 w-full max-w-sm rounded-lg border border-slate-900/12 bg-white px-3 py-1.5 text-sm text-lux-ink outline-none focus:border-lux-sea"
+            />
+          )}
+        </div>
+
+        {vistaReservas === "historicas" && (
+          <>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                {t("reservas.anio-archivo")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAnioArchivo("todos")}
+                className={`inline-flex min-h-8 items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                  anioArchivo === "todos"
+                    ? "border-amber-500 bg-amber-50 text-amber-700"
+                    : "border-slate-900/10 bg-white text-slate-500 hover:text-lux-ink"
+                }`}
+              >
+                {t("reservas.todos-los-anios")}
+              </button>
+              {anios.archivo.map((anio) => (
+                <button
+                  key={anio}
+                  type="button"
+                  onClick={() => setAnioArchivo(String(anio))}
+                  className={`inline-flex min-h-8 items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                    anioArchivo === String(anio)
+                      ? "border-amber-500 bg-amber-50 text-amber-700"
+                      : "border-slate-900/10 bg-white text-slate-500 hover:text-lux-ink"
+                  }`}
+                >
+                  {anio}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-slate-500">
+              {t("reservas.archivo-ayuda")} · {historicasVisibles.length} {t("reservas.archivo-reservas")}
+            </p>
+          </>
+        )}
+      </section>
+
+      {vistaReservas === "historicas" ? (
+        <div
+          data-seccion-tour="archivo-historico-reservas"
+          className="surface lux-elevated min-w-0 overflow-x-clip rounded-2xl"
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse align-middle">
+              <thead>
+                <tr className="bg-slate-50 text-slate-500 text-sm border-b border-slate-900/8">
+                  <th className="px-3 py-3 font-medium">{t("comun.cliente")}</th>
+                  <th className="px-3 py-3 font-medium">{t("tabla.barco")}</th>
+                  <th className="px-3 py-3 font-medium">{t("tabla.fecha")}</th>
+                  <th className="px-3 py-3 font-medium">{t("tabla.total")}</th>
+                  <th className="px-3 py-3 font-medium">{t("tabla.estado-estado")}</th>
+                  <th className="px-3 py-3 font-medium text-right">{t("comunes.acciones")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {cargandoHistoricas ? (
+                  <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("reservas.cargando-historicas")}</td></tr>
+                ) : historicasVisibles.length === 0 ? (
+                  <tr><td colSpan={6} className="px-6 py-8 text-center text-slate-400">{t("reservas.sin-historicas")}</td></tr>
+                ) : (
+                  historicasVisibles.map(({ reserva: r, agente, ocasion, extras, deposito, saldo }) => {
+                    const totalPrice = Number(r.total_price) || 0;
+                    const resumenCliente = [
+                      agente ? `Agente: ${agente}` : null,
+                      ocasion ? `Ocasión: ${ocasion}` : null,
+                    ].filter(Boolean).join(" · ");
+                    const resumenCobro = [
+                      deposito ? `Depósito: ${deposito}` : null,
+                      saldo ? `Saldo: ${saldo}` : null,
+                    ].filter(Boolean).join(" · ");
+
+                    return (
+                      <tr key={r.id} className="hover:bg-white/5 transition-colors group">
+                        <td data-label="Cliente" className="px-3 py-3 font-medium text-white">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {r.clientes?.nombre} {r.clientes?.apellidos}
+                            <span
+                              title={t("reservas.historica-ayuda")}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700"
+                            >
+                              <History size={10} /> {r.fecha.slice(0, 4)}
+                            </span>
+                          </div>
+                          {resumenCliente && (
+                            <span className="mt-1 block text-[11px] font-normal text-slate-400">{resumenCliente}</span>
+                          )}
+                        </td>
+                        <td data-label="Barco" className="px-3 py-3 text-slate-300">
+                          <span className="flex items-center gap-2">
+                            <Anchor size={14} className="shrink-0 text-blue-400"/> {r.barcos?.nombre}
+                          </span>
+                          {extras && <span className="mt-1 block text-[11px] text-slate-500">Extras: {extras}</span>}
+                        </td>
+                        <td data-label="Fecha" className="px-3 py-3 text-slate-300">
+                          {r.fecha} <br/><span className="text-xs text-slate-500">{r.clave_franja}</span>
+                        </td>
+                        <td data-label="Importe" className="px-3 py-3 text-slate-300 font-bold">
+                          {totalPrice.toFixed(2)} €
+                          {resumenCobro && (
+                            <div className="text-[10px] text-slate-500 font-normal mt-1">{resumenCobro}</div>
+                          )}
+                        </td>
+                        <td data-label="Estado" className="px-3 py-3">
+                          <span className={`badge-lux ${
+                            r.status === 'pagada' ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400" :
+                            r.status === 'confirmada' ? "border-blue-500/20 bg-blue-500/10 text-blue-400" :
+                            "border-amber-500/20 bg-amber-500/10 text-amber-400"
+                          }`}>
+                            {etiquetaEstadoReserva(r.status)}
+                          </span>
+                        </td>
+                        <td data-label={t("comunes.acciones")} className="px-3 py-3 text-right opacity-80 group-hover:opacity-100 transition-opacity">
+                          <button data-tour-tab="detalle-historica" onClick={() => openDetailsModal(r)} className="text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 p-2 rounded-md transition-colors" title={t("reservas.ver-detalles")}>
+                            <Eye size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : vista === "lista" ? (
         <div data-seccion-tour="tabla-reservas" className="surface lux-elevated min-w-0 overflow-x-clip rounded-2xl">
           <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse align-middle">
@@ -640,6 +986,7 @@ export default function ReservationsPage() {
                   <p className="text-xs text-slate-400 mt-3 mb-1">Barco</p>
                   <p className="font-medium text-blue-400 flex items-center gap-2"><Anchor size={14}/> {selectedRes.barcos?.nombre}</p>
                 </div>
+                {!selectedRes.es_historica && (
                 <div data-seccion-tour="pase-qr" className="bg-white p-4 rounded-xl flex flex-col items-center justify-center shadow-inner">
                   {contratoCapitan && checkinUrlReal ? (
                     <>
@@ -667,9 +1014,14 @@ export default function ReservationsPage() {
                     </>
                   )}
                 </div>
+                )}
               </div>
 
               <div className="md:col-span-2 flex flex-col h-full">
+                {selectedRes.es_historica ? (
+                  fichaHistorica
+                ) : (
+                <>
                 
                 <div className="flex gap-2 mb-4 border-b border-white/10 pb-2 overflow-x-auto custom-scrollbar">
                   {tabs.map(tab => {
@@ -995,6 +1347,8 @@ export default function ReservationsPage() {
                   )}
 
                 </div>
+                </>
+                )}
               </div>
             </div>
           </motion.div>
@@ -1006,7 +1360,10 @@ export default function ReservationsPage() {
           <ImportadorReservasHistoricas
             abierto={importadorAbierto}
             onCerrar={() => setImportadorAbierto(false)}
-            onImportado={fetchData}
+            onImportado={async () => {
+              await fetchData();
+              if (vistaReservas === "historicas") await fetchHistoricas();
+            }}
           />
           <AltaReservaManual
             abierto={altaManualAbierta}

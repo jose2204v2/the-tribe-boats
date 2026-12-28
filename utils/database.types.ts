@@ -3335,6 +3335,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      anios_reservas: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          anio: number
+          es_historica: boolean
+        }[]
+      }
       arm_detectar_alertas_operativas: {
         Args: Record<PropertyKey, never>
         Returns: number
