@@ -188,6 +188,40 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0061 — Flota oficial 2027 de THE TRIBE cargada en Supabase (solo
+  datos, sin cambios de código) — 2026-12-28** (vigente;
+  `yxlciorjqvbsfzbhtrkm`): carga idempotente en una única transacción
+  (`BEGIN … COMMIT`, ejecutada dos veces con conteos idénticos) desde
+  `docs/datos/flota-the-tribe-2027.md`:
+  - **14 barcos** activos en la empresa THE TRIBE (`630559ef-…`): Bitpi ·
+    Quicksilver 755, Four Winns H6 OB, Quicksilver 875 I/II/III, FIM 340
+    Regina, Solé SP35, Scan Marine F35, De Antonio D36 Open, Saxdor 400
+    GTO/GTS I/GTS II, Aquila 36 Sport y De Antonio D50 Coupé.
+    `activo = true` (la columna real es `activo`, no `is_active`),
+    `capacidad`, `precio_base` = Half Day Baja, `modalidad_tarifa =
+    'todo_incluido'`, `estado_flota = 'operativo'`, `descripcion` (puerto base
+    Sant Antoni · Ibiza + ruta local Costa oeste) y `ficha_extendida`
+    (`puerto_base`, `amenidades`, `incluye`, `rutas_combustible`) +
+    `experiencias`.
+  - **5 demo desactivados** (sin borrar, para no romper FK históricas):
+    Bitpi, Fjord 44, Pardo 38, Pershing 5X, VanDutch 40 → `activo = false`.
+    Otros inquilinos (Marc, THE TRIBE (Prueba), agencias) no se tocan.
+  - **5 incluidos gratuitos** de THE TRIBE (`price = 0`, `es_gratuito = true`,
+    `is_active = true`): Patrón · Combustible estándar ruta local · Toallas ·
+    Paddle surf y snorkel · Pack estándar de cortesía (24 cervezas, 4 botellas
+    de vino, 1 botella de cava, refrescos y agua); **70 filas** en
+    `barco_incluidos` (14 × 5).
+  - **112 tarifas** (14 barcos × 2 temporadas × 4 salidas). `price` = tarifa
+    base (Half Day / Full Day) y `discount_pct` = 10 en `Morning Trip / Early
+    Riser` y `Morning Full Day` (`0` en `Half Day / Medio día` y `Full Day /
+    Día completo`), de modo que `price − price × discount_pct/100` reproduce
+    exactamente los precios oficiales del documento (verificado: 112/112, 0
+    descuadres, 0 descuentos erróneos). `route` = nombre de la salida; la BD
+    queda con 176 tarifas (las 64 restantes son de barcos demo/otros
+    inquilinos).
+  - **Verificado en vivo tras el COMMIT**: 14 activos + 5 desactivados = 19
+    barcos THE TRIBE; 5 extras gratuitos; 70 `barco_incluidos` (101 en total);
+    112 tarifas de la flota oficial (176 en total).
 - **Bloque 0060 — Solo dos temporadas (Alta y Baja) y tarifas agrupadas por
   barco con edición inline — 2026-12-28** (vigente; migración `0056` aplicada
   en Supabase):
@@ -531,6 +565,15 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0061 en vivo (flota oficial 2027 de THE TRIBE)**: entrar como armador de
+  THE TRIBE y revisar `/dashboard/boats` (14 barcos activos, 5 incluidos cada
+  uno) y `/dashboard/rates` (112 tarifas: Alta/Baja × Early/Half/Morning
+  Full/Full); crear una propuesta en `Baja` y otra en `Alta` y comprobar que el
+  precio final aplica el 10 % en las salidas *Early Riser* y *Morning Full
+  Day*. Queda por completar por barco `imagenes`, datos técnicos (`eslora`,
+  `manga`, `calado`, `motor`, `potencia`, `velocidad_crucero`, `camarotes`) y
+  `ficha_pdf_url`, y decidir si los 5 incluidos globales conviven con los
+  extras de pago existentes.
 - **0060 en vivo (temporadas Alta/Baja y tarifas inline)**: entrar como
   `marc.armador@boatingibiza.test` (o admin) y abrir `/dashboard/rates`:
   deben verse **solo** las tarjetas Alta y Baja; desplegar un barco, cambiar
