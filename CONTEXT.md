@@ -188,6 +188,41 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0066 — Alta real de managers de THE TRIBE y brokers/agencias con
+  acuerdo de agencia — 2026-12-28** (vigente; solo datos en
+  `yxlciorjqvbsfzbhtrkm`, sin cambios de código):
+  - **Managers de THE TRIBE** (`usuarios.role` y `membresias.puesto`, empresa
+    `THE TRIBE`): Emily Chapman `emily@thetribetravelcompany.com` (+447825575227,
+    `coordinador` / `coordinador de oficina`), Marc Riera Ribas
+    `marcrieraribas2014@gmail.com` (+34653482363, `armador` / `armador`) y Maria
+    Ferrer `mffinterior@gmail.com` (+34692229471, `coordinador` /
+    `coordinador de oficina`). Los tres llevan `permisos = {}` y están activos.
+  - **Empresas de agencia nuevas** (`tipos = {agencia}`, `nivel_agente = 'simple'`):
+    Concierge Club (Charlie, `info@conciergeclub.global`, +447825501454),
+    Request Ibiza (Dale Woodward, `bookings@requestibiza.com`, +34603238172),
+    Theo Hughes (`ibiza.native02@gmail.com`, +34644609559) y The Ibiza Social
+    Club (`theibizasocialclub@gmail.com`, +447575373375). Un único usuario por
+    empresa con `puesto = 'coordinador'`, `role = 'agencia'`; el teléfono vive en
+    `usuarios.phone`.
+  - **Acuerdos de agencia nuevos con THE TRIBE** en `acuerdos_agencia`, **sin
+    firmar** (`firmado_*` NULL: el trigger `trg_proteger_firmas_acuerdo` solo
+    admite firma con `service_role`, así que se firman desde
+    `/dashboard/acuerdos`): `flota_completa = true`, `barcos` NULL,
+    `pct_comision = 15`, `base_comisionable = 'solo_barco'`,
+    `conceptos_excluidos = {combustible, extras}`, `puede_cobrar_deposito = false`
+    y `condiciones_texto` copiado literal del acuerdo THE TRIBE ↔ Joel VIP.
+  - **Creación técnica**: `auth.users` insertado por SQL con
+    `extensions.crypt(pwd, extensions.gen_salt('bf'))`, `email_confirmed_at = now()`,
+    `raw_app_meta_data = {provider: email, providers: [email]}` y
+    `raw_user_meta_data` con `sub`, nombres y `role`; `auth.identities` con
+    `provider = 'email'` y `provider_id = id` (columna `email` es generada). El
+    trigger `on_auth_user_created` creó las 7 filas de `public.usuarios` y después
+    se rellenó `phone` con `UPDATE`. Verificado con login real contra
+    `/auth/v1/token?grant_type=password`: los 7 devuelven `access_token`.
+  - **Contraseñas**: cada usuario tiene una contraseña temporal aleatoria (≥ 10
+    caracteres, mayúscula, minúscula, número) entregada aparte por el responsable;
+    no se versiona. La app no tiene flujo de «he olvidado mi contraseña», así que
+    cada persona debe cambiarla en `/dashboard/config`.
 - **Bloque 0065 — Contrato legal por barco (0060), datos fiscales reales de
   THE TRIBE y textos de los contratos `.docx` — 2026-12-28** (vigente; migración
   `0060` aplicada en `yxlciorjqvbsfzbhtrkm`):
@@ -710,10 +745,16 @@ tarea.
   (hoy solo están dentro del texto del contrato) y si algunos barcos de la
   empresa `Marc` duplican a los de THE TRIBE (Bitpi, FIM, Scan F35, Sole,
   Thunder, Saxdor Blue).
-- **0065 — Alta de managers y brokers**: falta el listado de correos
-  (managers de THE TRIBE y brokers/agencias) para crear los usuarios
-  (`auth.users` + `usuarios` + `membresias`) con datos reales; no se han
-  inventado correos.
+- **0066 — Altas de usuario que siguen pendientes** (bloque 0066): falta correo
+  para Victor Riera Ribas (+34615807721), Michelle (OPERATIONS) y el segundo
+  contacto de Liam en The Ibiza Social Club (Isobel Ayling y Liam McDonald
+  comparten `theibizasocialclub@gmail.com`; hoy hay una sola cuenta «The Ibiza
+  Social Club»). Los 4 acuerdos nuevos de agencia están **sin firmar**: armador y
+  agencia deben firmarlos desde `/dashboard/acuerdos`. Decidir si las agencias
+  nuevas pasan a `nivel_agente = 'vip'` (hoy `simple`) y si su acuerdo permite
+  cobrar depósito (`puede_cobrar_deposito = false`). Las contraseñas temporales
+  se entregan fuera del repo y la app no tiene recuperación por email: cada
+  usuario debe cambiarla en `/dashboard/config`.
 - **0064 en vivo (años y archivo histórico)**: como armador de THE TRIBE,
   comprobar que `/dashboard/reservations` abre en `Operativas` con el año en
   curso, que el desplegable de año lista 2023–2027 (y sumará 2028 solo), que
