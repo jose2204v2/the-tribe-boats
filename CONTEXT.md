@@ -23,6 +23,8 @@ Si hay contradicción entre v2 y v3, **gana v3**; avisar antes de implementar al
 que v3 corrigió. No leer la especificación completa: solo las secciones (§) de la
 tarea.
 
+- Flota y tarifas oficiales 2027 (14 barcos): docs/datos/flota-the-tribe-2027.md (leer solo al tocar flota/tarifas).
+
 ## 2. Arquitectura vigente
 
 - **Stack**: Next.js 16.4.3 (App Router, Turbopack) · React 19 · TypeScript 5 ·
