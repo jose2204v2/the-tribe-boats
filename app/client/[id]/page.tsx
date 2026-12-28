@@ -9,9 +9,8 @@ import {
 import { ERROR_CONSULTA_PUBLICA, leerUuidDeRuta } from '@/utils/validacion';
 import { resolverDisenoPropuesta } from '@/utils/captacion-visual';
 import {
-  resolverArmadorReserva,
   resolverCapitanContrato,
-  resolverPlantillaContrato,
+  resolverContratoBarco,
 } from '@/utils/contrato-capitan';
 import PortalCliente from './PortalCliente';
 import { formatearFecha } from './formato';
@@ -433,8 +432,7 @@ async function cargarContratoPortal(
     { assigned_captain_id: reserva.assignedCaptainId },
     reserva.reservaId
   );
-  const armadorId = await resolverArmadorReserva(admin, reserva.barcoId);
-  const plantillaTexto = await resolverPlantillaContrato(admin, armadorId);
+  const { texto: plantillaTexto } = await resolverContratoBarco(admin, reserva.barcoId);
 
   return { ...pendiente, capitanNombre: capitan.nombre, plantillaTexto };
 }

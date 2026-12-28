@@ -469,6 +469,7 @@ export type Database = {
           embarque_lng: number | null
           embarque_maps_url: string | null
           es_historico: boolean
+          contrato_texto: string | null
         }
         Insert: {
           id?: string
@@ -494,6 +495,7 @@ export type Database = {
           embarque_lng?: number | null
           embarque_maps_url?: string | null
           es_historico?: boolean
+          contrato_texto?: string | null
         }
         Update: {
           id?: string
@@ -519,6 +521,7 @@ export type Database = {
           embarque_lng?: number | null
           embarque_maps_url?: string | null
           es_historico?: boolean
+          contrato_texto?: string | null
         }
         Relationships: [
           {

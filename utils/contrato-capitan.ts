@@ -75,28 +75,10 @@ export async function resolverCapitanContrato(
 }
 
 /**
- * Empresa armadora del barco de la reserva: `barcos.empresa_id`. Es la dueña de
- * `config_armador` (enganche, TBC y, desde `0038`, la plantilla de contrato).
- */
-export async function resolverArmadorReserva(
-  admin: ClienteAdmin,
-  barcoId: string | null
-): Promise<string | null> {
-  if (!barcoId) return null;
-
-  const { data } = await admin
-    .from('barcos')
-    .select('empresa_id')
-    .eq('id', barcoId)
-    .maybeSingle();
-
-  return data?.empresa_id ?? null;
-}
-
-/**
- * Texto vigente de la plantilla del armador. Si el armador aún no la editó (o
- * no tiene fila en `config_armador`), se devuelve `null` y quien llama decide
- * el fallback (el endpoint nunca guarda un texto manipulado por el cliente).
+ * Texto vigente de la plantilla general del armador. Si el armador aún no la
+ * editó (o no tiene fila en `config_armador`), se devuelve `null` y quien llama
+ * decide el fallback (el endpoint nunca guarda un texto manipulado por el
+ * cliente).
  */
 export async function resolverPlantillaContrato(
   admin: ClienteAdmin,
@@ -112,6 +94,32 @@ export async function resolverPlantillaContrato(
 
   const texto = data?.plantilla_contrato?.trim() ?? '';
   return texto.length >= 20 ? texto : null;
+}
+
+/**
+ * Contrato que firma el cliente para el barco de la reserva (`0060`): primero
+ * el texto propio de la embarcación (`barcos.contrato_texto`, cargado desde
+ * los contratos legales de cada barco) y, si ese barco no tiene texto propio,
+ * la plantilla general del armador dueño del barco (`barcos.empresa_id` →
+ * `config_armador.plantilla_contrato`, `0038`).
+ */
+export async function resolverContratoBarco(
+  admin: ClienteAdmin,
+  barcoId: string | null
+): Promise<{ texto: string | null; armadorId: string | null }> {
+  if (!barcoId) return { texto: null, armadorId: null };
+
+  const { data } = await admin
+    .from('barcos')
+    .select('contrato_texto, empresa_id')
+    .eq('id', barcoId)
+    .maybeSingle();
+
+  const armadorId = data?.empresa_id ?? null;
+  const textoBarco = data?.contrato_texto?.trim() ?? '';
+  if (textoBarco.length >= 20) return { texto: textoBarco, armadorId };
+
+  return { texto: await resolverPlantillaContrato(admin, armadorId), armadorId };
 }
 
 /** ¿Existe ya un contrato firmado para esta reserva? (gate del QR, Bloque D). */

@@ -4,9 +4,8 @@ import { createAdminClient } from '@/utils/supabase-admin';
 import { limitar, obtenerIp } from '@/utils/rate-limit';
 import { uuidSchema } from '@/utils/validacion';
 import {
-  resolverArmadorReserva,
   resolverCapitanContrato,
-  resolverPlantillaContrato,
+  resolverContratoBarco,
 } from '@/utils/contrato-capitan';
 
 /**
@@ -121,8 +120,10 @@ export async function POST(req: Request) {
       { assigned_captain_id: reserva.assigned_captain_id },
       reserva.id
     );
-    const armadorId = await resolverArmadorReserva(admin, propuesta.barco_id ?? reserva.barco_id);
-    const plantilla = await resolverPlantillaContrato(admin, armadorId);
+    const { texto: plantilla, armadorId } = await resolverContratoBarco(
+      admin,
+      propuesta.barco_id ?? reserva.barco_id
+    );
 
     if (!plantilla) {
       return errorJson(

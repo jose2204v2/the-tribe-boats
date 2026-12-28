@@ -188,6 +188,35 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0065 — Contrato legal por barco (0060), datos fiscales reales de
+  THE TRIBE y textos de los contratos `.docx` — 2026-12-28** (vigente; migración
+  `0060` aplicada en `yxlciorjqvbsfzbhtrkm`):
+  - **`supabase/migrations/0060_barco_contrato_texto.sql`**: `ALTER TABLE
+    public.barcos ADD COLUMN IF NOT EXISTS contrato_texto text` + comentario de
+    columna. Snapshot y `utils/database.types.ts` regenerados con
+    `node scripts/generate-db-types.mjs` (59 tablas, 9 enums, 114 relaciones,
+    17 funciones).
+  - **`utils/contrato-capitan.ts`**: nuevo `resolverContratoBarco(admin,
+    barcoId)` → `{ texto, armadorId }`: usa `barcos.contrato_texto` cuando tiene
+    texto (≥ 20 caracteres) y, si no, la plantilla general del armador dueño del
+    barco (`barcos.empresa_id` → `config_armador.plantilla_contrato`).
+    `resolverPlantillaContrato` se mantiene como fallback del armador;
+    `resolverArmadorReserva` desaparece. Consumidores:
+    `app/api/contratos/firmar/route.ts` (el `armadorId` del historial sale ahora
+    del barco) y `app/client/[id]/page.tsx`.
+  - **Datos legales cargados en BD** (`empresas` de THE TRIBE: razón social, CIF
+    y dirección fiscal reales tomados de la tarjeta de identificación fiscal y
+    de los propios contratos; `config_armador.plantilla_contrato` regenerada
+    como plantilla general con los huecos de nombre de barco, matrícula y
+    aforo) y **`barcos.contrato_texto`** con el texto legal de cada
+    embarcación (7 contratos de THE TRIBE + el del barco de Marc Riera Ribas):
+    Bitpi · Quicksilver 755, De Antonio D50 Coupé, FIM 340 Regina,
+    Saxdor 400 GTO, Scan Marine F35, Solé SP35, THUNDER (histórico) y
+    Saxdor Blue (empresa `Marc`). Ni los textos ni los datos fiscales se
+    versionan en el repo.
+  - Los barcos activos sin contrato propio (Aquila 36 Sport, De Antonio D36
+    Open, Four Winns H6 OB, Quicksilver 875 I/II/III, Saxdor 400 GTS I/II…)
+    siguen usando la plantilla general del armador.
 - **Bloque 0064 — Organización dinámica por años (0059) y tarjetas limpias en
   años históricos — 2026-12-28** (vigente; migración `0059` aplicada en
   `yxlciorjqvbsfzbhtrkm`):
@@ -670,6 +699,21 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0065 en vivo (contrato por barco)**: firmar un contrato de prueba desde
+  `/client/[id]` con un barco con texto propio (p. ej. Saxdor 400 GTO o
+  Bitpi · Quicksilver 755) y con otro sin texto propio (p. ej. Aquila 36 Sport)
+  para verificar que el primero usa `barcos.contrato_texto` y el segundo la
+  plantilla del armador, y que el snapshot firmado y el QR los muestran con
+  párrafos correctos. Aplicar `supabase/migrations/0060_barco_contrato_texto.sql`
+  en cualquier otro entorno Supabase. Pendiente funcional: decidir si las
+  matrículas de los barcos deben vivir en una columna propia de `barcos`
+  (hoy solo están dentro del texto del contrato) y si algunos barcos de la
+  empresa `Marc` duplican a los de THE TRIBE (Bitpi, FIM, Scan F35, Sole,
+  Thunder, Saxdor Blue).
+- **0065 — Alta de managers y brokers**: falta el listado de correos
+  (managers de THE TRIBE y brokers/agencias) para crear los usuarios
+  (`auth.users` + `usuarios` + `membresias`) con datos reales; no se han
+  inventado correos.
 - **0064 en vivo (años y archivo histórico)**: como armador de THE TRIBE,
   comprobar que `/dashboard/reservations` abre en `Operativas` con el año en
   curso, que el desplegable de año lista 2023–2027 (y sumará 2028 solo), que
