@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, LoaderCircle, Plus, Save, ShieldCheck, Trash2, Wrench } from "lucide-react";
-import { guardarFichaBarco, guardarSeguroPrivado } from "@/app/actions/ficha-barco";
+import { ChevronDown, LoaderCircle, MapPin, Plus, Save, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { guardarFichaBarco, guardarPuntoEmbarque, guardarSeguroPrivado } from "@/app/actions/ficha-barco";
 import {
   AMENIDADES_SUGERIDAS,
   listaATexto,
@@ -11,6 +11,12 @@ import {
   normalizarSeguroPrivado,
   textoALista,
 } from "@/utils/ficha-barco";
+import {
+  normalizarPuntoEmbarque,
+  urlMapaAbrir,
+  urlMapaEmbed,
+  type FilaEmbarque,
+} from "@/utils/punto-embarque";
 
 /**
  * Editor plegable de la ficha técnica extendida y del seguro privado (0048).
@@ -20,10 +26,12 @@ import {
  *   no incluye y una tabla editable de rutas con millas y litros.
  * - «Seguro (privado)»: aseguradora, póliza, vencimiento, cobertura, teléfono
  *   de asistencia y notas. Es dato interno del armador: no se pinta al cliente.
+ * - «Punto de embarque» (0057): dirección, coordenadas y enlace de Google Maps
+ *   que el cliente ve en su pase QR con el mapa embebido.
  *
  * Cada bloque se guarda por separado con su Server Action
- * (`guardarFichaBarco` / `guardarSeguroPrivado`), que valida con Zod y exige
- * que la empresa activa sea la armadora del barco.
+ * (`guardarFichaBarco` / `guardarSeguroPrivado` / `guardarPuntoEmbarque`), que
+ * valida con Zod y exige que la empresa activa sea la armadora del barco.
  */
 
 export type BarcoFicha = {
@@ -31,7 +39,7 @@ export type BarcoFicha = {
   nombre: string;
   ficha_extendida?: unknown;
   seguro_privado?: unknown;
-};
+} & FilaEmbarque;
 
 type Props = {
   barco: BarcoFicha;
@@ -78,6 +86,23 @@ export default function FichaBarcoPanel({ barco, onSaved }: Props) {
   const [telefono, setTelefono] = useState(seguro.telefono_asistencia ?? "");
   const [notas, setNotas] = useState(seguro.notas ?? "");
   const [guardandoSeguro, setGuardandoSeguro] = useState(false);
+
+  const [embarque] = useState(() => normalizarPuntoEmbarque(barco));
+  const [embarqueDireccion, setEmbarqueDireccion] = useState(embarque.direccion ?? "");
+  const [embarqueLat, setEmbarqueLat] = useState(textoDe(embarque.lat));
+  const [embarqueLng, setEmbarqueLng] = useState(textoDe(embarque.lng));
+  const [embarqueMapsUrl, setEmbarqueMapsUrl] = useState(embarque.maps_url ?? "");
+  const [guardandoEmbarque, setGuardandoEmbarque] = useState(false);
+
+  // Vista previa del mapa con lo que hay escrito ahora mismo (aún sin guardar).
+  const embarquePrevio = normalizarPuntoEmbarque({
+    embarque_direccion: embarqueDireccion,
+    embarque_lat: embarqueLat,
+    embarque_lng: embarqueLng,
+    embarque_maps_url: embarqueMapsUrl,
+  });
+  const mapaPrevio = urlMapaEmbed(embarquePrevio);
+  const enlacePrevio = urlMapaAbrir(embarquePrevio);
 
   const actualizarRuta = (indice: number, campo: keyof RutaFila, valor: string) =>
     setRutas((prev) => prev.map((fila, i) => (i === indice ? { ...fila, [campo]: valor } : fila)));
@@ -136,6 +161,25 @@ export default function FichaBarcoPanel({ barco, onSaved }: Props) {
       return;
     }
     toast.success("Seguro privado guardado");
+    onSaved?.();
+  };
+
+  const handleGuardarEmbarque = async () => {
+    setGuardandoEmbarque(true);
+    const resultado = await guardarPuntoEmbarque({
+      barcoId: barco.id,
+      direccion: embarqueDireccion,
+      lat: embarqueLat,
+      lng: embarqueLng,
+      mapsUrl: embarqueMapsUrl,
+    });
+    setGuardandoEmbarque(false);
+
+    if (!resultado.ok) {
+      toast.error(resultado.error);
+      return;
+    }
+    toast.success("Punto de embarque guardado");
     onSaved?.();
   };
 
@@ -402,6 +446,115 @@ export default function FichaBarcoPanel({ barco, onSaved }: Props) {
               )}
               {guardandoSeguro ? "Guardando..." : "Guardar seguro privado"}
             </button>
+          </div>
+        </div>
+      </details>
+
+      <details data-seccion-tour="punto-embarque" className="group rounded-xl border border-white/10 bg-white/5 p-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-white">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <MapPin size={15} className="shrink-0 text-lux-turquoise" />
+            <span className="truncate">Punto de embarque</span>
+          </span>
+          <ChevronDown size={16} className="shrink-0 text-slate-400 transition group-open:rotate-180" />
+        </summary>
+
+        <div className="mt-4 space-y-4">
+          <p className="text-[11px] leading-snug text-slate-400">
+            Se muestra al cliente en su pase QR con el mapa y el botón «Abrir en Google Maps». Con las
+            coordenadas rellenas el mapa se centra ahí; si las dejas vacías se busca por la dirección.
+          </p>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="sm:col-span-2 lg:col-span-4">
+              <label className={ETIQUETA} htmlFor={`embarque-direccion-${barco.id}`}>Dirección</label>
+              <input
+                id={`embarque-direccion-${barco.id}`}
+                type="text"
+                value={embarqueDireccion}
+                onChange={(e) => setEmbarqueDireccion(e.target.value)}
+                placeholder="Club Nàutic Sant Antoni, Passeig de la Badia, 07820…"
+                className={CAMPO}
+              />
+            </div>
+            <div>
+              <label className={ETIQUETA} htmlFor={`embarque-lat-${barco.id}`}>Latitud</label>
+              <input
+                id={`embarque-lat-${barco.id}`}
+                type="number"
+                step="0.000001"
+                value={embarqueLat}
+                onChange={(e) => setEmbarqueLat(e.target.value)}
+                placeholder="38.978441"
+                className={CAMPO}
+              />
+            </div>
+            <div>
+              <label className={ETIQUETA} htmlFor={`embarque-lng-${barco.id}`}>Longitud</label>
+              <input
+                id={`embarque-lng-${barco.id}`}
+                type="number"
+                step="0.000001"
+                value={embarqueLng}
+                onChange={(e) => setEmbarqueLng(e.target.value)}
+                placeholder="1.3018617"
+                className={CAMPO}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={ETIQUETA} htmlFor={`embarque-maps-${barco.id}`}>Enlace de Google Maps</label>
+              <input
+                id={`embarque-maps-${barco.id}`}
+                type="url"
+                value={embarqueMapsUrl}
+                onChange={(e) => setEmbarqueMapsUrl(e.target.value)}
+                placeholder="https://goo.gl/maps/…"
+                className={CAMPO}
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              {mapaPrevio ? (
+                <iframe
+                  data-seccion-tour="mapa-embarque"
+                  title={`Mapa del punto de embarque de ${barco.nombre}`}
+                  src={mapaPrevio}
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  className="h-52 w-full rounded-xl border border-white/10"
+                />
+              ) : (
+                <p className="rounded-xl border border-dashed border-white/15 px-3 py-6 text-center text-[11px] text-slate-400">
+                  Escribe una dirección o unas coordenadas para ver el mapa.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleGuardarEmbarque()}
+              disabled={guardandoEmbarque}
+              className="btn-lux inline-flex items-center gap-2 text-xs disabled:opacity-50"
+            >
+              {guardandoEmbarque ? (
+                <LoaderCircle size={14} className="animate-spin" />
+              ) : (
+                <Save size={14} />
+              )}
+              {guardandoEmbarque ? "Guardando..." : "Guardar punto de embarque"}
+            </button>
+            {enlacePrevio && (
+              <a
+                href={enlacePrevio}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+              >
+                <MapPin size={14} />
+                Abrir en Google Maps
+              </a>
+            )}
           </div>
         </div>
       </details>

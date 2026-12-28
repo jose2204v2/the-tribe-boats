@@ -92,7 +92,7 @@ tarea.
   codes reales (`TSC_EXIT`, `ESLINT_EXIT`, `BUILD_EXIT`) y `GATE_BUILD_OK` (o
   `GATE_BUILD_FAIL`). Se lanza desacoplado con
   `Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/c','scripts\_gate-build.cmd'`.
-   Última ejecución (2026-12-28, Bloque 0060): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+   Última ejecución (2026-12-28, Bloque 0063): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
   `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 
 ## 3. Mapa corto de rutas
@@ -187,6 +187,72 @@ tarea.
    numeradas (`supabase/migrations/NNNN_*.sql`) y se verifican en vivo.
 
 ## 6. Bloques recientes (`0050` en adelante)
+
+- **Bloque 0063 — Importación de las 1.610 reservas históricas en PDF
+  (2023-2026) y marca `barcos.es_historico` — 2026-12-28** (vigente; migración
+  `0058` aplicada en `yxlciorjqvbsfzbhtrkm`):
+  - **Datos importados** (el script de importación no se versiona: maneja datos
+    personales y la carpeta origen de PDFs no se toca): **1.610 reservas** con
+    `es_historica = true`, `origen_registro = 'pdf_historico'`,
+    `archivo_origen_hash` único (1.610 hashes distintos), `moneda = 'EUR'` y
+    `total_price` numérico (8 filas sin importe → `0`). Reparto por año: 2023 =
+    226 · 2024 = 457 · 2025 = 464 · 2026 = 463 (rango 2023-04-21 →
+    2026-10-13). Estados: 1.252 `completada` · 358 `pagada`. Franjas canónicas:
+    Sunset 493 · Full Day Tarde 422 · Afternoon 361 · Full Day Mañana 250 ·
+    Morning 57 · Formentera 27.
+  - **Altas asociadas**: **1.397 clientes** (`proveniencia =
+    'importacion_historica_pdf'`) y **69 barcos nuevos** con `activo = false`,
+    `es_historico = true`, `precio_base = 0`, `modalidad_tarifa =
+    'pendiente_confirmar'`, `estado_flota = 'fuera_de_servicio'` y
+    `descripcion = 'Barco historico: alta automatica al importar las reservas
+    en PDF 2023-2026.'`. Los 5 barcos demo dados de baja en 0061 (Bitpi, Fjord
+    44, Pardo 38, Pershing 5X, VanDutch 40) siguen `es_historico = false`
+    (sostienen reservas históricas pero son flota real). THE TRIBE queda con 19
+    barcos comerciales + 69 históricos.
+  - **`supabase/migrations/0058_barcos_es_historico.sql`** (aplicada):
+    `barcos.es_historico boolean NOT NULL DEFAULT false` + `COMMENT` + `UPDATE`
+    de los 69 barcos del importador (idempotente; `ADD COLUMN IF NOT EXISTS`).
+    `scripts/schema-snapshot.txt` y `utils/database.types.ts` regenerados con
+    `npm run db:types` (el snapshot incorpora también las columnas
+    `embarque_*` de la 0057, que se le habían quedado fuera).
+  - **Fuera de la operación diaria** con `.eq('es_historico', false)`:
+    `/dashboard/boats` (tabla de flota), `/dashboard/calendar` (`fetchBoats`),
+    alta manual de reserva (`AltaReservaManual`), `/dashboard/proposals` +
+    `PresentacionFlota`, `/dashboard/acuerdos` (selector de barcos),
+    `/dashboard/canales` y `/dashboard/finanzas` (selector de barco).
+    `/dashboard/rates` y `/dashboard/marketing` ya filtraban `activo = true`.
+    Las reservas históricas siguen visibles con «Incluir históricas» en
+    finanzas.
+  - **Tutorial**: el paso `tabla-flota` de `/dashboard/boats` (ES/EN) explica
+    que los barcos históricos no se listan.
+  - **Seguridad**: la carga masiva se hizo con una función temporal
+    `public.tmp_import_historicos(token, jsonb)` (`security definer`) que se
+    **eliminó con `DROP FUNCTION`** al acabar; no queda ningún objeto con token
+    ni RPC abierta en la base.
+  - **Verificado por SQL tras la importación**: 1.610 reservas históricas,
+    todas de THE TRIBE (0 de otro inquilino), 0 con `cliente_id` nulo, 0
+    `barco_id` de otro inquilino, 0 `clave_franja` fuera de `franjas_horarias`,
+    1.610 hashes distintos, 69 barcos históricos y 0 choques de nombre con la
+    flota comercial.
+- **Bloque 0062 — Punto de embarque por barco en el pase QR (0057) —
+  2026-12-28** (vigente; migración `0057` aplicada en `yxlciorjqvbsfzbhtrkm`):
+  - **`supabase/migrations/0057_punto_embarque_barco.sql`**: columnas
+    `barcos.embarque_direccion`, `embarque_lat`, `embarque_lng` y
+    `embarque_maps_url`; backfill del punto de embarque de la flota THE TRIBE
+    (Club Nàutic Sant Antoni de Portmany, resuelto desde el enlace corto que usa
+    la operación) solo en barcos activos que aún no tuvieran dirección —
+    verificado en vivo: 14/14 activos con dirección y coordenadas.
+  - **`utils/punto-embarque.ts`**: `normalizarPuntoEmbarque`, `urlMapaEmbed`,
+    `urlMapaAbrir`, el schema zod (`puntoEmbarqueSchema`) y el tipo
+    `PuntoEmbarqueInput` que consume la server action.
+  - **UI**: `FichaBarcoPanel` con el bloque desplegable «Punto de embarque»
+    (`data-seccion-tour="punto-embarque"`) y vista previa del mapa mientras se
+    escribe; `app/actions/ficha-barco.ts` valida con el schema y exige que la
+    empresa activa sea la armadora. `/checkin/[token]` pinta dirección, mapa
+    embebido y botón «Abrir en Google Maps» (solo si hay datos) con el ancla
+    `data-seccion-tour="punto-embarque"`.
+  - **Tutorial**: paso `punto-embarque` en `/dashboard/boats`
+    (`utils/tutoriales-seccion.ts`, ES/EN), anclado a «abrir ficha del barco».
 
 - **Bloque 0061 — Flota oficial 2027 de THE TRIBE cargada en Supabase (solo
   datos, sin cambios de código) — 2026-12-28** (vigente;
@@ -565,6 +631,16 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0063 en vivo (flota histórica importada)**: entrar como armador de THE TRIBE
+  y comprobar que los 69 barcos históricos ya **no** aparecen en
+  `/dashboard/boats`, `/dashboard/calendar`, el alta manual de reserva,
+  `/dashboard/proposals` (y la presentación de flota), `/dashboard/acuerdos`,
+  `/dashboard/canales` ni el selector de barco de `/dashboard/finanzas`; que en
+  `/dashboard/finanzas` (con «Incluir históricas») siguen viéndose las reservas
+  antiguas (1.610) y que `/dashboard/rates` continúa mostrando solo los 14
+  barcos activos. Si existe otro entorno Supabase, aplicarle
+  `supabase/migrations/0057_punto_embarque_barco.sql` y
+  `supabase/migrations/0058_barcos_es_historico.sql`.
 - **0061 en vivo (flota oficial 2027 de THE TRIBE)**: entrar como armador de
   THE TRIBE y revisar `/dashboard/boats` (14 barcos activos, 5 incluidos cada
   uno) y `/dashboard/rates` (112 tarifas: Alta/Baja × Early/Half/Morning

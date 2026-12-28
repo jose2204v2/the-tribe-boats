@@ -13,6 +13,11 @@ import {
   type FichaBarcoInput,
   type SeguroPrivadoInput,
 } from '@/utils/ficha-barco';
+import {
+  puntoEmbarqueAColumnas,
+  puntoEmbarqueSchema,
+  type PuntoEmbarqueInput,
+} from '@/utils/punto-embarque';
 
 /**
  * Ficha técnica extendida y seguro privado del barco (0048).
@@ -21,9 +26,12 @@ import {
  *   amenidades, incluye / no incluye, rutas de combustible y camarotes.
  * - `barcos.seguro_privado`: aseguradora, póliza, vencimiento, cobertura,
  *   teléfono de asistencia y notas. Solo la edita el armador (o el admin).
+ * - `barcos.embarque_*` (0057): dirección, coordenadas y enlace de Google Maps
+ *   del punto de embarque que se pinta en el pase QR.
  *
- * Las dos Server Actions validan con los schemas de `utils/ficha-barco.ts` y
- * exigen que la empresa activa sea la armadora del barco.
+ * Las tres Server Actions validan con los schemas de `utils/ficha-barco.ts` y
+ * `utils/punto-embarque.ts`, y exigen que la empresa activa sea la armadora del
+ * barco.
  */
 
 function zodMessage(error: z.ZodError): string {
@@ -102,6 +110,32 @@ export async function guardarSeguroPrivado(
 
   if (error) return { ok: false, error: error.message };
 
+  revalidarBarco();
+  return { ok: true, data: { barcoId: parsed.data.barcoId } };
+}
+
+/**
+ * Guarda el punto de embarque del barco (0057): dirección, coordenadas
+ * opcionales y enlace de Google Maps. Es lo que se pinta en el pase QR
+ * (`/checkin/[token]`) con el mapa embebido y el botón «Abrir en Google Maps».
+ */
+export async function guardarPuntoEmbarque(
+  input: PuntoEmbarqueInput
+): Promise<ResultadoAccion<{ barcoId: string }>> {
+  const parsed = puntoEmbarqueSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: zodMessage(parsed.error) };
+
+  const auth = await autorizarBarco(parsed.data.barcoId);
+  if (!auth.ok) return { ok: false, error: auth.error };
+
+  const { error } = await auth.supabase
+    .from('barcos')
+    .update(puntoEmbarqueAColumnas(parsed.data))
+    .eq('id', parsed.data.barcoId);
+
+  if (error) return { ok: false, error: error.message };
+
+  // El pase `/checkin/[token]` es `force-dynamic`: se refresca solo en cada visita.
   revalidarBarco();
   return { ok: true, data: { barcoId: parsed.data.barcoId } };
 }

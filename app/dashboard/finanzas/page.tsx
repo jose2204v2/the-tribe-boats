@@ -164,7 +164,12 @@ export default function FinanzasPage() {
       if (!puede || !empresaId) return;
 
       const [barcosRes, membresiasRes, empresasRes, ledgerRes] = await Promise.all([
-        supabase.from("barcos").select("id, nombre").eq("empresa_id", empresaId).order("nombre"),
+        supabase
+          .from("barcos")
+          .select("id, nombre")
+          .eq("empresa_id", empresaId)
+          .eq("es_historico", false)
+          .order("nombre"),
         supabase.from("membresias").select("usuario_id, puesto, activo").eq("empresa_id", empresaId),
         supabase.from("empresas").select("id, nombre, nivel_agente"),
         supabase.rpc("comisiones_ledger"),

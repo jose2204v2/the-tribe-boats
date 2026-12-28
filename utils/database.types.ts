@@ -464,6 +464,11 @@ export type Database = {
           estado_flota_desde: string
           ficha_extendida: Json
           seguro_privado: Json
+          embarque_direccion: string | null
+          embarque_lat: number | null
+          embarque_lng: number | null
+          embarque_maps_url: string | null
+          es_historico: boolean
         }
         Insert: {
           id?: string
@@ -484,6 +489,11 @@ export type Database = {
           estado_flota_desde?: string
           ficha_extendida?: Json
           seguro_privado?: Json
+          embarque_direccion?: string | null
+          embarque_lat?: number | null
+          embarque_lng?: number | null
+          embarque_maps_url?: string | null
+          es_historico?: boolean
         }
         Update: {
           id?: string
@@ -504,6 +514,11 @@ export type Database = {
           estado_flota_desde?: string
           ficha_extendida?: Json
           seguro_privado?: Json
+          embarque_direccion?: string | null
+          embarque_lat?: number | null
+          embarque_lng?: number | null
+          embarque_maps_url?: string | null
+          es_historico?: boolean
         }
         Relationships: [
           {

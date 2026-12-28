@@ -1,7 +1,12 @@
 import { notFound } from 'next/navigation';
-import { Anchor, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Anchor, CheckCircle2, AlertTriangle, ExternalLink, MapPin } from 'lucide-react';
 import { createAdminClient } from '@/utils/supabase-admin';
 import { ERROR_CONSULTA_PUBLICA, leerUuidDeRuta } from '@/utils/validacion';
+import {
+  normalizarPuntoEmbarque,
+  urlMapaAbrir,
+  urlMapaEmbed,
+} from '@/utils/punto-embarque';
 import FooterLegal from '@/app/components/FooterLegal';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +20,8 @@ export const dynamic = 'force-dynamic';
  *
  * Fase 8: el token de la URL se valida con Zod antes de consultar y cualquier
  * error de base de datos se registra en el servidor sin mostrarse al visitante.
+ * 0057: si el barco tiene punto de embarque (`barcos.embarque_*`), se muestra
+ * la dirección, el mapa embebido y el botón «Open in Google Maps».
  */
 export default async function CheckinPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -57,7 +64,9 @@ export default async function CheckinPage({ params }: { params: Promise<{ token:
       reserva.barco_id
         ? admin
             .from('barcos')
-            .select('nombre, capacidad, imagenes')
+            .select(
+              'nombre, capacidad, imagenes, embarque_direccion, embarque_lat, embarque_lng, embarque_maps_url',
+            )
             .eq('id', reserva.barco_id)
             .maybeSingle()
         : Promise.resolve({ data: null }),
@@ -112,6 +121,11 @@ export default async function CheckinPage({ params }: { params: Promise<{ token:
       ? `${franja.hora_inicio.slice(0, 5)} – ${franja.hora_fin.slice(0, 5)}`
       : reserva.clave_franja;
 
+  // 0057: punto de embarque del barco (dirección + mapa + enlace a Google Maps).
+  const puntoEmbarque = normalizarPuntoEmbarque(barco);
+  const mapaEmbed = urlMapaEmbed(puntoEmbarque);
+  const mapaAbrir = urlMapaAbrir(puntoEmbarque);
+
   return (
     <Contenedor
       titulo={agencia?.nombre ?? 'Boarding pass'}
@@ -160,6 +174,38 @@ export default async function CheckinPage({ params }: { params: Promise<{ token:
           </div>
         ) : null}
       </dl>
+
+      {mapaEmbed || puntoEmbarque.direccion ? (
+        <div data-seccion-tour="punto-embarque" className="mt-5 space-y-2">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <MapPin size={12} />
+            Boarding point
+          </p>
+          {puntoEmbarque.direccion ? (
+            <p className="text-sm leading-snug text-lux-ink">{puntoEmbarque.direccion}</p>
+          ) : null}
+          {mapaEmbed ? (
+            <iframe
+              title="Boarding point map"
+              src={mapaEmbed}
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              className="h-48 w-full rounded-xl border border-slate-900/10"
+            />
+          ) : null}
+          {mapaAbrir ? (
+            <a
+              href={mapaAbrir}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-900/10 bg-white px-3 py-2 text-xs font-semibold text-lux-ink transition hover:bg-slate-50"
+            >
+              <ExternalLink size={14} />
+              Open in Google Maps
+            </a>
+          ) : null}
+        </div>
+      ) : null}
 
       <p className="text-[11px] text-slate-500 mt-5 leading-snug">
         Show this pass to the crew when boarding. Contact:{' '}

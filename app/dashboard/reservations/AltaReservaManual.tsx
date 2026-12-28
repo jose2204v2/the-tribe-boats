@@ -118,7 +118,12 @@ export default function AltaReservaManual({
       setCargandoCatalogos(true);
       const supabase = createClient();
       const [barcosRes, clientesRes] = await Promise.all([
-        supabase.from("barcos").select("id, nombre").order("nombre", { ascending: true }),
+        // 0058: los barcos históricos importados no reciben altas manuales.
+        supabase
+          .from("barcos")
+          .select("id, nombre")
+          .eq("es_historico", false)
+          .order("nombre", { ascending: true }),
         supabase.from("clientes").select("id, nombre, apellidos, email").order("nombre", { ascending: true }),
       ]);
       if (!activo) return;

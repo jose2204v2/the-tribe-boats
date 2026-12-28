@@ -43,6 +43,9 @@ next-env.d.ts
 # archivos temporales de la terminal
 .tmp-*
 
+# históricos privados de reservas (PDFs con datos personales de clientes)
+/.historicos-privados/
+
 # fuentes de diseño originales (PDFs, otf, zips: 60 MB) fuera de public/ y de git
 /.brand-source/
 

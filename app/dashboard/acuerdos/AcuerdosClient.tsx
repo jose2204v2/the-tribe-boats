@@ -226,10 +226,12 @@ export default function AcuerdosClient() {
     if (barcosArmador.length > 0 || !empresaActiva) return;
 
     setCargandoBarcos(true);
+    // 0058: los barcos históricos importados no se firman en acuerdos de agencia.
     const { data, error: errorBarcos } = await supabase
       .from("barcos")
       .select("id, nombre")
       .eq("empresa_id", empresaActiva.empresaId)
+      .eq("es_historico", false)
       .order("nombre", { ascending: true });
     setCargandoBarcos(false);
 

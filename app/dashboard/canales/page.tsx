@@ -173,6 +173,7 @@ export default function CanalesPage() {
         .from("barcos")
         .select("*")
         .eq("empresa_id", empresaId)
+        .eq("es_historico", false)
         .order("nombre", { ascending: true }),
       supabase
         .from("canales_feeds_ical")

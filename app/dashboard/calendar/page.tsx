@@ -181,9 +181,11 @@ export default function CalendarPage() {
     try {
       const [contexto, barcosRes] = await Promise.all([
         obtenerContextoSesion(),
+        // 0058: la flota histórica importada de los PDF no se opera en el calendario.
         supabase
           .from("barcos")
           .select("id, nombre, capacidad, imagenes, ficha_extendida")
+          .eq("es_historico", false)
           .order("nombre"),
       ]);
 

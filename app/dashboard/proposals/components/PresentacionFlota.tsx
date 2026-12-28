@@ -112,9 +112,11 @@ export default function PresentacionFlota() {
     }
 
     const [barcosRes, mediaRes] = await Promise.all([
+      // 0058: la flota histórica importada de los PDF no se presenta a clientes.
       supabase
         .from("barcos")
         .select("id, nombre, imagenes, ficha_pdf_url")
+        .eq("es_historico", false)
         .order("nombre", { ascending: true }),
       supabase
         .from("barco_media_agencia")

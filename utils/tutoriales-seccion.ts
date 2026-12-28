@@ -154,11 +154,19 @@ export const GUIAS_SECCION: Record<string, PasoSeccion[]> = {
       '[data-seccion-tour="nuevo-barco"]',
     ),
     paso(
+      "punto-embarque",
+      "Punto de embarque con mapa (0057)",
+      "Boarding point with map (0057)",
+      "Abre la ficha del barco (botón de la ficha técnica) y despliega «Punto de embarque»: dirección, latitud y longitud opcionales y el enlace de Google Maps. Con eso el cliente ve en su pase QR la dirección, un mapa y el botón «Abrir en Google Maps». El mapa se previsualiza mientras escribes; las coordenadas mandan sobre la dirección.",
+      "Open the boat record (fact sheet button) and expand «Boarding point»: address, optional latitude & longitude and the Google Maps link. With that the client sees the address, a map and the «Open in Google Maps» button on their QR pass. The map previews live while you type; coordinates take precedence over the address.",
+      '[data-seccion-tour="abrir-ficha-barco"]',
+    ),
+    paso(
       "tabla-flota",
       "Tu flota de un vistazo",
       "Your fleet at a glance",
-      "La tabla lista cada barco con portada, foto(s), experiencia(s), ficha PDF, capacidad, precio base y estado. El lápiz edita la ficha; la papelera elimina el barco.",
-      "The table lists every boat with cover photo, photo(s), experience(s), PDF fact sheet, capacity, base price and status. The pencil edits the record; the bin deletes the boat.",
+      "La tabla lista cada barco con portada, foto(s), experiencia(s), ficha PDF, capacidad, precio base y estado. El lápiz edita la ficha; la papelera elimina el barco. No aparecen los barcos históricos dados de alta al importar las reservas en PDF (2023-2026): solo existen para sostener esas reservas antiguas.",
+      "The table lists every boat with cover photo, photo(s), experience(s), PDF fact sheet, capacity, base price and status. The pencil edits the record; the bin deletes the boat. Historical boats created when importing the PDF bookings (2023-2026) are not listed: they only exist to back those old bookings.",
     ),
     paso(
       "fotos-experiencias",

@@ -193,7 +193,7 @@ export default function ProposalsPage() {
       const [propRes, cliRes, boatRes, ratesRes, tbcRes, accesoWhatsapp, accesoFlotaActual, empRes] = await Promise.all([
         supabase.from("propuestas").select(`*, clientes (nombre, apellidos, phone), barcos (nombre)`).order("created_at", { ascending: false }),
         supabase.from("clientes").select("id, nombre, apellidos"),
-        supabase.from("barcos").select("id, nombre, imagenes"),
+        supabase.from("barcos").select("id, nombre, imagenes").eq("es_historico", false),
         supabase.from("tarifas").select(`*, temporadas (name, start_date, end_date)`),
         supabase
           .from("disponibilidad")

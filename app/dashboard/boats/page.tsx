@@ -32,6 +32,11 @@ type Boat = {
   // 0048: ficha técnica extendida (pública) y seguro privado (solo armador).
   ficha_extendida?: unknown;
   seguro_privado?: unknown;
+  // 0057: punto de embarque que se pinta en el pase QR (`/checkin/[token]`).
+  embarque_direccion?: string | null;
+  embarque_lat?: number | null;
+  embarque_lng?: number | null;
+  embarque_maps_url?: string | null;
 };
 
 // VARIANTES PARA LA ANIMACIÓN EN CASCADA
@@ -72,9 +77,12 @@ export default function BoatsPage() {
   const supabase = useMemo(() => createClient(), []);
 
   const fetchBoats = useCallback(async () => {
+    // 0058: los barcos dados de alta por el importador de reservas históricas
+    // (activo = false, es_historico = true) no forman parte de la flota comercial.
     const { data, error } = await supabase
       .from("barcos")
       .select("*")
+      .eq("es_historico", false)
       .order("nombre", { ascending: true });
 
     if (error) setError(error.message);
@@ -355,6 +363,10 @@ export default function BoatsPage() {
                               nombre: boat.nombre,
                               ficha_extendida: boat.ficha_extendida,
                               seguro_privado: boat.seguro_privado,
+                              embarque_direccion: boat.embarque_direccion,
+                              embarque_lat: boat.embarque_lat,
+                              embarque_lng: boat.embarque_lng,
+                              embarque_maps_url: boat.embarque_maps_url,
                             }}
                             onSaved={fetchBoats}
                           />
