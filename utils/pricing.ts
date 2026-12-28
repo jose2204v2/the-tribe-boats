@@ -34,7 +34,34 @@ export const calculateFinalPrice = (basePrice: number, discountPct: number) => {
   return basePrice - (basePrice * (discountPct / 100));
 };
 
-// 3. Encontrar la tarifa exacta (Lógica robusta por strings)
+/** Día y mes (`MM-DD`) de una fecha ISO (`YYYY-MM-DD` o `YYYY-MM-DDTHH:mm…`). */
+const mesDia = (iso: string): string => iso.slice(5, 10);
+
+// 3. ¿La fecha (`YYYY-MM-DD`, se ignora la hora) cae dentro de una temporada?
+//    En `temporadas` solo existen dos rangos anuales que se repiten cada año:
+//    Alta (01-06 → 30-09) y Baja (01-10 → 31-05, que cruza el cambio de año).
+//    Por eso se compara día/mes y no el año guardado: así cualquier reserva de
+//    2027 o posterior cotiza igual sin tocar la base de datos.
+export const fechaEnTemporada = (
+  dateStr: string,
+  temporada: { start_date: string | null; end_date: string | null }
+): boolean => {
+  const fecha = dateStr.split('T')[0];
+  const inicio = temporada.start_date?.split('T')[0] ?? '';
+  const fin = temporada.end_date?.split('T')[0] ?? '';
+  if (fecha.length < 10 || inicio.length < 10 || fin.length < 10) return false;
+
+  const objetivo = mesDia(fecha);
+  const desde = mesDia(inicio);
+  const hasta = mesDia(fin);
+
+  // Rango normal dentro del mismo año o rango que cruza el 31/12 → 01/01 (Baja).
+  return desde <= hasta
+    ? objetivo >= desde && objetivo <= hasta
+    : objetivo >= desde || objetivo <= hasta;
+};
+
+// 4. Encontrar la tarifa exacta (Lógica robusta por strings)
 export const findApplicableRate = (
   rates: Rate[], 
   boatId: string, 
@@ -50,14 +77,9 @@ export const findApplicableRate = (
   return rates.find(r => {
     // Comprobar barco y duración (forzando a número)
     if (r.barco_id !== boatId || Number(r.duracion_horas) !== duration) return false;
-    
-    if (!r.temporadas?.start_date || !r.temporadas?.end_date) return false;
 
-    // Cortar las fechas de temporada a YYYY-MM-DD también
-    const start = r.temporadas.start_date.split('T')[0];
-    const end = r.temporadas.end_date.split('T')[0];
+    if (!r.temporadas) return false;
 
-    // Al ser strings tipo "2026-11-09", la comparación alfabética funciona perfecto para fechas
-    return targetDate >= start && targetDate <= end;
+    return fechaEnTemporada(targetDate, r.temporadas);
   });
 };

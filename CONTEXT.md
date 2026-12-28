@@ -1,6 +1,6 @@
 # CONTEXT — Boating Ibiza / THE TRIBE
 
-> Estado vigente del proyecto (última actualización: 2026-12-22).
+> Estado vigente del proyecto (última actualización: 2026-12-28).
 > Histórico de las entradas `0001`–`0049`: [`docs/archivo/CONTEXT-HISTORICO-0001-0049.md`](docs/archivo/CONTEXT-HISTORICO-0001-0049.md).
 
 ## 1. Qué es este proyecto
@@ -31,7 +31,7 @@ tarea.
 - **Estructura**: `app/` (Server Components por defecto; `"use client"`
   justificado), `app/actions/` (Server Actions con Zod), `app/api/` (webhooks y
   endpoints públicos/internos), `utils/` (helpers; `server-only` cuando toca),
-  `supabase/migrations/` (última aplicada: `0053`), `scripts/`, `docs/`.
+  `supabase/migrations/` (última aplicada: `0056`), `scripts/`, `docs/`.
 - **Multi-tenant**: el vínculo usuario–empresa vive **solo** en `membresias`
   (N:M); RLS estricto; helpers `SECURITY DEFINER` en esquema `private`
   (`search_path = ''`, `EXECUTE` solo `authenticated`); ninguna política para
@@ -90,7 +90,7 @@ tarea.
   codes reales (`TSC_EXIT`, `ESLINT_EXIT`, `BUILD_EXIT`) y `GATE_BUILD_OK` (o
   `GATE_BUILD_FAIL`). Se lanza desacoplado con
   `Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/c','scripts\_gate-build.cmd'`.
-   Última ejecución (2026-12-17, este bloque): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
+   Última ejecución (2026-12-28, Bloque 0060): `TSC_EXIT=0`, `ESLINT_EXIT=0`,
   `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 
 ## 3. Mapa corto de rutas
@@ -186,6 +186,48 @@ tarea.
 
 ## 6. Bloques recientes (`0050` en adelante)
 
+- **Bloque 0060 — Solo dos temporadas (Alta y Baja) y tarifas agrupadas por
+  barco con edición inline — 2026-12-28** (vigente; migración `0056` aplicada
+  en Supabase):
+  - **`0056_temporadas_alta_baja.sql`** (aplicada en `yxlciorjqvbsfzbhtrkm`):
+    deja `temporadas` con **exactamente dos** filas — Alta (`cccc…`,
+    2027-06-01 → 2027-09-30) y Baja (`aaaa…`, 2026-10-01 → 2027-05-31) —,
+    reasigna las tarifas de las temporadas eliminadas (`Media`, `Baja 2`) a
+    Baja respetando la clave única
+    `rates_unique_key (barco_id, temporada_id, duracion_horas, route)` y borra
+    el resto (`temporada_id` FK `ON DELETE CASCADE`). Verificado en vivo:
+    2 temporadas y 32 tarifas (16 por temporada). `temporada_tramos` es ajeno a
+    esta migración y no se toca.
+  - **`utils/pricing.ts`**: nuevo `fechaEnTemporada(dateStr, temporada)` que
+    compara **día/mes** (soporta rangos que cruzan el año, como Baja
+    10-01 → 05-31), de modo que los rangos guardados con años heredados se
+    repiten cada año. `findApplicableRate` lo usa en lugar de comparar fechas
+    completas; todos los consumidores (`proposals`, `leads`,
+    `ConvertirPropuestaDrawer`, `utils/canales-sincronizacion.ts`,
+    `/api/canales/flota`) ya pasaban por `findApplicableRate`.
+  - **`app/actions/tarifas.ts`** (nuevo): `actualizarTarifa({ tarifaId,
+    precioBase, descuento, precioFinal? })` con Zod, `obtenerContextoSesion()`,
+    exige empresa `armador` (o admin de plataforma) + `contextoPuedeMutarFinanzas`,
+    comprueba que el barco es de la empresa activa, recalcula `discount_pct`
+    cuando el precio final tecleado no cuadra con base − descuento, guarda
+    `price` y `discount_pct` y revalida `/dashboard/rates` y
+    `/dashboard/proposals`. Devuelve `ResultadoAccion<TarifaActualizada>`.
+  - **`app/dashboard/rates/page.tsx`**: temporadas solo Alta (rojo) y Baja
+    (verde) sin alta/baja de temporadas (solo fechas, `handleSaveSeason` ya no
+    inserta); sección de tarifas rehecha como **acordeón de una tarjeta por
+    barco** (`grupos` ordenado temporada → duración → ruta), con inputs
+    numéricos inline de precio base, descuento % y precio final que se
+    recalculan entre sí, botón «Guardar» (solo activo si hay cambios) y
+    «Eliminar». Anclas nuevas: `editar-tarifa-inline` (primera fila del primer
+    barco) y `data-tour-abrir-barco` en las cabeceras cerradas.
+  - **Tutoriales** (`utils/tutoriales-seccion.ts`, ES/EN): sección
+    `/dashboard/rates` reescrita para dos temporadas + acordeón por barco;
+    nuevo paso `editar-tarifa-inline` con `prepararSelector`
+    `[data-tour-abrir-barco="true"]` (abre el primer barco antes de enfocar).
+  - **`scripts/seed-the-tribe-demo.sql`**: comentarios y sección 5 pasan a dos
+    temporadas (Baja 85 % / Alta 125 %); ya no referencia `bbbb…` ni `dddd…`.
+  - **Gate** (2026-12-28): `scripts/_gate-build.cmd` → `TSC_EXIT=0`,
+    `ESLINT_EXIT=0`, `BUILD_EXIT=0`, `GATE_BUILD_OK`.
 - **Bloque 0059 — Causa real del `Minified React error #441`: constantes
   exportadas desde un módulo `'use server'` — 2026-12-24** (vigente):
   - **Causa raíz** (el Bloque 0058 quitó `cache()`, pero el error seguía): la
@@ -487,6 +529,15 @@ tarea.
 
 ## 7. Pendientes abiertos
 
+- **0060 en vivo (temporadas Alta/Baja y tarifas inline)**: entrar como
+  `marc.armador@boatingibiza.test` (o admin) y abrir `/dashboard/rates`:
+  deben verse **solo** las tarjetas Alta y Baja; desplegar un barco, cambiar
+  precio base/descuento/precio final (los tres se recalculan), guardar y
+  recargar para confirmar persistencia; comprobar que un puesto sin permiso
+  financiero (p. ej. `comercial`) recibe el aviso de puesto en lugar de
+  guardar. Revisar también que una propuesta nueva con fecha de invierno
+  cotiza con la tarifa de Baja y una de verano con la de Alta. Si existe otro
+  entorno Supabase, aplicarle `supabase/migrations/0056_temporadas_alta_baja.sql`.
 - **0058/0059 en vivo (React #441)**: tras desplegar, abrir `/dashboard/finanzas`
   en producción como `marc.armador@boatingibiza.test` y confirmar que ya no
   aparece `Minified React error #441` (Bloque 0059: constantes fuera de

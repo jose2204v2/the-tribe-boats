@@ -47,7 +47,7 @@
 -- Leads           d0000001..d0000003
 -- Propuestas      f0000001 (enviada) · f0000002 (pagada) · f0000003 (mañana) · f0000004 (pasada)
 -- Reservas        de000001 (mañana) · de000002 (pagada) · de000003 (pasada)
--- Temporadas globales  aaaa..=Baja 1 · bbbb..=Media · cccc..=Alta · dddd..=Baja 2
+-- Temporadas globales  aaaa..=Baja · cccc..=Alta (solo dos, migración 0056)
 -- Franjas globales     736038d4-f697-43d7-a81b-4044f2265437 Full Day Mañana
 --                      fea6bc0c-f025-4493-8a83-16fc6dc60e3b Full Day Tarde
 
@@ -184,9 +184,9 @@ from (values
 on conflict (barco_id, extra_id) do nothing;
 
 -- ---------------------------------------------------------------------------
--- 5. Tarifas: 4 barcos × 4 temporadas × 2 duraciones (3,5 h y 7 h)
+-- 5. Tarifas: 4 barcos × 2 temporadas (Alta y Baja) × 2 duraciones (3,5 h y 7 h)
 --    Precio = precio_base × multiplicador de temporada × factor de duración.
---    Baja 1 y Baja 2 al 85 %, Media al 100 %, Alta al 125 %.
+--    Baja al 85 %, Alta al 125 % (migración 0056: solo existen Alta y Baja).
 -- ---------------------------------------------------------------------------
 insert into public.tarifas (barco_id, temporada_id, duracion_horas, price, route)
 select
@@ -203,9 +203,7 @@ from (values
 ) as b(barco_id, precio_base)
 cross join (values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid, 0.85::numeric),
-  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'::uuid, 1.00::numeric),
-  ('cccccccc-cccc-cccc-cccc-cccccccccccc'::uuid, 1.25::numeric),
-  ('dddddddd-dddd-dddd-dddd-dddddddddddd'::uuid, 0.85::numeric)
+  ('cccccccc-cccc-cccc-cccc-cccccccccccc'::uuid, 1.25::numeric)
 ) as t(temporada_id, mult)
 cross join (values
   (3.5::numeric, 0.70::numeric),
